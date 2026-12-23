@@ -621,6 +621,12 @@ async function manejar(req, res) {
       return enviar(res, 200, { ok: true });
     }
 
+    if (m === "GET" && ruta === "/api/admin/clientes") {
+      // Nunca se envía la contraseña (hash) ni los códigos de recuperación
+      const r = await q(`SELECT nombre, email, telefono, creado FROM clientes ORDER BY creado DESC`);
+      return enviar(res, 200, { clientes: r.map((c) => ({ ...c, creado: Number(c.creado) })) });
+    }
+
     if (m === "GET" && ruta === "/api/admin/ajustes") return enviar(res, 200, cfg);
     if (m === "PUT" && ruta === "/api/admin/ajustes") {
       const b = await leerJson(req);

@@ -159,6 +159,10 @@ label{display:grid;gap:4px;font-size:13px;color:var(--mut);font-weight:500}
 .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin-bottom:16px}
 .card h2{font:400 20px 'Alfa Slab One',Georgia,serif;margin:0 0 12px;color:var(--red2)}
 .card>p{color:var(--mut);font-size:14px;margin:-6px 0 12px}
+#ctas summary{cursor:pointer;font:400 20px 'Alfa Slab One',Georgia,serif;color:var(--red2)}
+#ctasL{margin-top:10px;max-height:360px;overflow:auto}
+#ctasL div{padding:10px 0;border-top:1px solid var(--line);font-size:14px;color:var(--mut);overflow-wrap:anywhere}
+#ctasL b{display:block;color:var(--ink);font-size:15px}
 .g2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
 .g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .chk{display:flex;align-items:center;gap:8px;font-size:15px;color:var(--ink)}
@@ -291,6 +295,10 @@ label{display:grid;gap:4px;font-size:13px;color:var(--mut);font-weight:500}
    <label>Máx. reservas por teléfono<input id="rMax" type="number" min="1" max="10"></label>
   </div>
  </div>
+ <details class="card" id="ctas">
+  <summary>Clientes con cuenta <span id="ctasN"></span></summary>
+  <div id="ctasL"></div>
+ </details>
  <p class="err" id="aErr"></p>
  <button class="btn pri guardar" id="guardar" type="button">Guardar cambios</button>
 </section>
@@ -541,7 +549,13 @@ $("fBl").addEventListener("submit",async e=>{
 
 // ---- Ajustes ----
 function filaSrv(s){return`<div class="srv" data-id="${esc(s.id||"")}"><label>Servicio<input class="sN" value="${esc(s.nombre)}" maxlength="60"></label><label>Precio $<input class="sP" type="number" min="0" step="500" value="${+s.precio||0}"></label><label>Minutos<input class="sD" type="number" min="5" step="5" value="${+s.duracion||30}"></label><button class="x" type="button" aria-label="Quitar servicio">×</button><label class="d">Descripción<input class="sDe" value="${esc(s.desc||"")}" maxlength="160"></label></div>`}
+async function cuentas(){
+ try{const d=await api("/api/admin/clientes");$("ctasN").textContent="("+d.clientes.length+")";
+  $("ctasL").innerHTML=d.clientes.length?d.clientes.map(c=>`<div><b>${esc(c.nombre)}</b>${esc(c.telefono)} · ${esc(c.email)}<br>Desde el ${esc(new Date(c.creado).toLocaleDateString("es-CL"))}</div>`).join(""):"<div>Todavía nadie ha creado una cuenta.</div>";
+ }catch(e){$("ctasL").textContent=e.message}
+}
 async function ajustes(){
+ cuentas();
  try{cfg=await api("/api/admin/ajustes")}catch(e){toast(e.message);return}
  $("lnk").value=location.origin+"/";
  const n=cfg.negocio||{};$("nNombre").value=n.nombre||"";$("nLema").value=n.lema||"";$("nWa").value=n.whatsapp||"";$("nIg").value=n.instagram||"";$("nDir").value=n.direccion||"";$("nMapa").value=n.mapa||"";$("nMail").value=n.email||"";
