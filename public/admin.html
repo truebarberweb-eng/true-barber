@@ -127,6 +127,7 @@ label{display:grid;gap:4px;font-size:13px;color:var(--mut);font-weight:500}
 .acts button,.acts a{height:36px;padding:0 11px;border-radius:10px;border:1px solid var(--line);background:#101012;font-size:13px;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;color:var(--ink)}
 .acts .on{background:var(--ink);color:#111;border-color:var(--ink)}
 .acts a{color:#7fe0a8;border-color:#1f4a33}
+.acts .anular{color:#ff8a80;border-color:#5a2222}
 .vacio{text-align:center;color:var(--mut);padding:34px 16px;border:1px dashed var(--line);border-radius:16px}
 .vacio b{display:block;color:var(--ink);font-size:17px}
 .fab{position:fixed;right:max(16px,calc(50% - 434px));bottom:calc(20px + env(safe-area-inset-bottom));height:58px;padding:0 24px;border-radius:30px;border:0;background:var(--red);color:#fff;font-weight:700;font-size:16px;box-shadow:0 10px 30px #d42a2a55;z-index:4}
@@ -418,7 +419,7 @@ function tarjeta(c,conFecha){
  <div class="inf"><b>${esc(c.nombre)}${c.origen==="web"?'<span class="tag">WEB</span>':""}${c.estado==="cancelada"?'<span class="tag">CANCELADA</span>':""}</b>
  <p>${esc(c.servicio)} · ${clp(c.precio)}${c.telefono?" · "+esc(c.telefono):""}${c.email?" · "+esc(c.email):""} · #${esc(c.id)}${c.cliente_id?' <span class="tag" style="background:#163a27;color:#8ee6b1">CUENTA</span>':""}</p>${c.nota?`<p class="nt">${esc(c.nota)}</p>`:""}
  <div class="acts">${c.estado==="cancelada"?"":EST.map(([k,t])=>`<button class="${c.estado===k?"on":""}" data-id="${esc(c.id)}" data-st="${k}">${t}</button>`).join("")}
- <button data-ed="${esc(c.id)}">Editar</button>${wa?`<a href="https://wa.me/${wa}?text=${msg}" target="_blank" rel="noopener">WhatsApp</a>`:""}</div></div></article>`;
+ ${c.estado==="pendiente"||c.estado==="llego"?`<button class="anular" data-can="${esc(c.id)}">Cancelar</button>`:""}<button data-ed="${esc(c.id)}">Editar</button>${wa?`<a href="https://wa.me/${wa}?text=${msg}" target="_blank" rel="noopener">WhatsApp</a>`:""}</div></div></article>`;
 }
 function lista(arr,conFecha){
  $("lista").innerHTML=arr.length?arr.map(c=>tarjeta(c,conFecha)).join(""):`<div class="vacio"><b>${busq?"Sin resultados":"Sin reservas este día"}</b>${busq?"Prueba otro nombre o número":"Las reservas de la página aparecen aquí solas."}</div>`;
@@ -431,7 +432,10 @@ let tB;$("buscar").addEventListener("input",e=>{busq=e.target.value.trim();clear
  if(busq.length<2){busq="";pintar();return}
  tB=setTimeout(async()=>{try{const d=await api("/api/admin/buscar?q="+encodeURIComponent(busq));if(busq)lista(d.reservas,true)}catch(err){toast(err.message)}},300)});
 $("lista").onclick=async e=>{
- const s=e.target.closest("[data-st]"),ed=e.target.closest("[data-ed]");
+ const s=e.target.closest("[data-st]"),ed=e.target.closest("[data-ed]"),can=e.target.closest("[data-can]");
+ if(can){if(can.dataset.ok!=="1"){can.dataset.ok="1";can.textContent="¿Seguro? Tocar otra vez";return}
+  can.disabled=true;
+  try{const d=await api("/api/admin/reservas/"+can.dataset.can,{method:"PATCH",body:JSON.stringify({estado:"cancelada"})});await cargar();if(busq)$("buscar").dispatchEvent(new Event("input"));toast(d.avisado?"Cancelada. Enviando aviso al cliente":"Cancelada (sin aviso por correo)")}catch(err){can.disabled=false;toast(err.message)}}
  if(s){const c=res.find(x=>x.id===s.dataset.id)||{};const nuevo=c.estado===s.dataset.st?"pendiente":s.dataset.st;
   try{const d=await api("/api/admin/reservas/"+s.dataset.id,{method:"PATCH",body:JSON.stringify({estado:nuevo})});const i=res.findIndex(x=>x.id===d.reserva.id);if(i>=0)res[i]={...d.reserva};busq?$("buscar").dispatchEvent(new Event("input")):pintar()}catch(err){toast(err.message)}}
  if(ed){let c=res.find(x=>x.id===ed.dataset.ed);if(!c&&busq){const d=await api("/api/admin/buscar?q="+ed.dataset.ed);c=d.reservas[0]}if(c)abrir(c)}

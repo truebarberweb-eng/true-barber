@@ -302,6 +302,14 @@ async function correosReserva(r, tipo) {
     if (n.email) enviarCorreo(n.email, `Cancelación: ${r.nombre} · ${fechaLarga(r.fecha)} ${r.hora}`, plantilla("Un cliente canceló", `${tablaReserva(r)}<p>${escH(r.nombre)} · ${escH(r.telefono)}</p>`, n));
   }
 }
+// Cancelación hecha desde el panel: avisa solo si era una hora pendiente que aún no pasaba
+function avisarCancelacionPanel(r, negocio) {
+  const hoy = ahoraCL();
+  const avisar = !!r && ["pendiente", "llego"].includes(r.estado) && esEmail(r.email) && (r.fecha > hoy.fecha || (r.fecha === hoy.fecha && toMin(r.hora) > hoy.min));
+  if (avisar) enviarCorreo(r.email, `Reserva cancelada: ${fechaLarga(r.fecha)} ${r.hora}`,
+    plantilla("La barbería canceló tu reserva", `${tablaReserva(r)}<p>Disculpa las molestias. Puedes reservar otra hora cuando quieras.</p>`, negocio));
+  return avisar;
+}
 const hashClave = (c) => crypto.createHash("sha256").update("tb-clave:" + String(c || "")).digest();
 async function claveOk(c) {
   const r = await q(`SELECT valor FROM ajustes WHERE clave = $1`, ["clave"]);
@@ -554,16 +562,13 @@ async function manejar(req, res) {
       if (esHora(b.hora)) n.hora = b.hora;
       await q(`UPDATE reservas SET estado=$1, nota=$2, nombre=$3, telefono=$4, servicio=$5, precio=$6, duracion=$7, fecha=$8, hora=$9, email=$10 WHERE id=$11`,
         [n.estado, n.nota, n.nombre, n.telefono, n.servicio, n.precio, n.duracion, n.fecha, n.hora, n.email || "", n.id]);
-      return enviar(res, 200, { reserva: n });
+      const avisado = n.estado === "cancelada" && avisarCancelacionPanel(fila(r), cfg.negocio);
+      return enviar(res, 200, { reserva: n, avisado });
     }
     if (mr && m === "DELETE") {
       const r = (await q(`SELECT * FROM reservas WHERE id = $1`, [mr[1]]))[0];
       await q(`DELETE FROM reservas WHERE id = $1`, [mr[1]]);
-      // Si era una hora que aún no pasaba, se le avisa al cliente
-      const hoy = ahoraCL();
-      const avisado = !!r && r.estado === "pendiente" && esEmail(r.email) && (r.fecha > hoy.fecha || (r.fecha === hoy.fecha && toMin(r.hora) > hoy.min));
-      if (avisado) enviarCorreo(r.email, `Reserva cancelada: ${fechaLarga(r.fecha)} ${r.hora}`,
-        plantilla("La barbería canceló tu reserva", `${tablaReserva(r)}<p>Disculpa las molestias. Puedes reservar otra hora cuando quieras.</p>`, cfg.negocio));
+      const avisado = avisarCancelacionPanel(r, cfg.negocio);
       return enviar(res, 200, { ok: true, avisado });
     }
 
