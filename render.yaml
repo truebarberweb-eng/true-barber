@@ -3,7 +3,7 @@ services:
   - type: web
     name: true-barber
     runtime: node
-    plan: free
+    plan: starter
     region: virginia
     buildCommand: npm install
     startCommand: npm start
