@@ -340,7 +340,7 @@ async function api(url,opt={}){
 }
 const post=(url,body)=>api(url,{method:"POST",body:JSON.stringify(body)});
 function sesion(d){tokC=d.token;yo=d.cliente;try{localStorage.setItem("tb_cli",tokC);localStorage.setItem("tb_yo",JSON.stringify(yo))}catch(e){}pintarYo()}
-function cerrarSesion(){tokC="";yo=null;try{localStorage.removeItem("tb_cli");localStorage.removeItem("tb_yo")}catch(e){}pintarYo()}
+function cerrarSesion(){fetch("/api/cuenta/salir",{method:"POST"}).catch(()=>{});tokC="";yo=null;try{localStorage.removeItem("tb_cli");localStorage.removeItem("tb_yo")}catch(e){}pintarYo()}
 const ini=n=>String(n||"?").trim().charAt(0).toUpperCase();
 function pintarYo(){
  $("btnCuenta").textContent=yo?"Hola, "+yo.nombre.split(" ")[0]:"Ingresar";
@@ -526,7 +526,7 @@ function pintarNegocio(){
 
 try{$("nombre").value=localStorage.getItem("tb_nombre")||"";$("telefono").value=localStorage.getItem("tb_tel")||"";$("email").value=localStorage.getItem("tb_email")||""}catch(e){}
 pintarYo();ir(1);
-if(tokC)api("/api/cuenta").then(d=>{yo=d.cliente;try{localStorage.setItem("tb_yo",JSON.stringify(yo))}catch(e){}pintarYo()}).catch(()=>{});
+api("/api/cuenta").then(sesion).catch(()=>{}); // recupera y renueva la sesión guardada
 api("/api/info").then(d=>{info=d;pintarNegocio();pintarServicios()}).catch(e=>{$("servs").innerHTML=`<div class="vacio"><b>Ups</b>${esc(e.message)}</div>`});
 }
 </script>

@@ -224,8 +224,16 @@ function leerToken(req) {
   try { const d = JSON.parse(Buffer.from(p, "base64url").toString()); return d.exp > Date.now() ? d : null; } catch { return null; }
 }
 const tokenValido = (req) => leerToken(req)?.r === "a"; // solo el anfitrión
+// La sesión del cliente se guarda además en una cookie: Safari la conserva aunque borre lo demás
+const DIAS_SESION = 400; // máximo que aceptan los navegadores; se renueva en cada visita
+const cookieSesion = (valor, segundos) => `tb_s=${valor}; Path=/; Max-Age=${segundos}; HttpOnly; Secure; SameSite=Lax`;
+function sesionCliente(res, code, cliente) {
+  const token = crearToken({ r: "c", id: cliente.id }, DIAS_SESION);
+  return enviar(res, code, { token, cliente }, { "Set-Cookie": cookieSesion(token, DIAS_SESION * 86400) });
+}
 async function clienteDe(req) {
-  const d = leerToken(req);
+  const galleta = /(?:^|;\s*)tb_s=([^;]+)/.exec(req.headers.cookie || "")?.[1];
+  const d = leerToken(req) || (galleta ? leerToken({ headers: { authorization: galleta } }) : null);
   if (d?.r !== "c") return null;
   return (await q(`SELECT id, nombre, email, telefono FROM clientes WHERE id = $1`, [d.id]))[0] || null;
 }
@@ -504,14 +512,14 @@ async function manejar(req, res) {
     await q(`INSERT INTO clientes (id, nombre, email, telefono, hash, creado) VALUES ($1,$2,$3,$4,$5,$6)`, [c.id, nombre, email, tel, hashPass(b.clave), Date.now()]);
     const n = (await getConfig()).negocio;
     enviarCorreo(email, `Bienvenido a ${n.nombre || "True Barber"}`, plantilla(`¡Hola, ${escH(nombre.split(" ")[0])}!`, `<p>Tu cuenta quedó creada. Ahora puedes reservar en segundos y ver tus horas en un solo lugar.</p>`, n));
-    return enviar(res, 201, { token: crearToken({ r: "c", id: c.id }, 180), cliente: c });
+    return sesionCliente(res, 201, c);
   }
   if (m === "POST" && ruta === "/api/cuenta/login") {
     if (limitar(ip, "clog", 12, 15 * 60e3)) return error(res, 429, "Demasiados intentos. Espera 15 minutos.");
     const b = await leerJson(req);
     const c = (await q(`SELECT * FROM clientes WHERE email = $1`, [limpiarEmail(b.email)]))[0];
     if (!c || !passOk(b.clave, c.hash)) return error(res, 401, "Correo o contraseña incorrectos.");
-    return enviar(res, 200, { token: crearToken({ r: "c", id: c.id }, 180), cliente: { id: c.id, nombre: c.nombre, email: c.email, telefono: c.telefono } });
+    return sesionCliente(res, 200, { id: c.id, nombre: c.nombre, email: c.email, telefono: c.telefono });
   }
   if (m === "POST" && ruta === "/api/cuenta/recuperar") {
     if (limitar(ip, "rec", 5, 60 * 60e3)) return error(res, 429, "Demasiados intentos. Espera un rato.");
@@ -531,12 +539,13 @@ async function manejar(req, res) {
     if (!c || !c.reset_codigo || Number(c.reset_exp) < Date.now() || !passOk(String(b.codigo || "").trim(), c.reset_codigo)) return error(res, 400, "El código no es válido o ya venció.");
     if (String(b.clave || "").length < 6) return error(res, 400, "La contraseña debe tener al menos 6 caracteres.");
     await q(`UPDATE clientes SET hash = $1, reset_codigo = NULL, reset_exp = NULL WHERE id = $2`, [hashPass(b.clave), c.id]);
-    return enviar(res, 200, { token: crearToken({ r: "c", id: c.id }, 180), cliente: { id: c.id, nombre: c.nombre, email: c.email, telefono: c.telefono } });
+    return sesionCliente(res, 200, { id: c.id, nombre: c.nombre, email: c.email, telefono: c.telefono });
   }
+  if (m === "POST" && ruta === "/api/cuenta/salir") return enviar(res, 200, { ok: true }, { "Set-Cookie": cookieSesion("", 0) });
   if (ruta === "/api/cuenta" || ruta === "/api/cuenta/reservas") {
     const cli = await clienteDe(req);
     if (!cli) return error(res, 401, "Ingresa a tu cuenta.");
-    if (m === "GET" && ruta === "/api/cuenta") return enviar(res, 200, { cliente: cli });
+    if (m === "GET" && ruta === "/api/cuenta") return sesionCliente(res, 200, cli);
     if (m === "PUT" && ruta === "/api/cuenta") {
       const b = await leerJson(req);
       const nombre = texto(b.nombre, 60) || cli.nombre, tel = digitos(b.telefono).length >= 8 ? limpiarTel(b.telefono).slice(0, 16) : cli.telefono;
