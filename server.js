@@ -695,7 +695,7 @@ async function manejar(req, res) {
       if (Array.isArray(b.especiales)) {
         n.especiales = b.especiales.slice(0, 100)
           .filter((e) => esFecha(e.fecha) && n.servicios.some((s) => s.id === e.servicio) && +e.precio > 0)
-          .map((e) => ({ fecha: e.fecha, servicio: e.servicio, precio: Math.round(+e.precio) }));
+          .map((e) => ({ fecha: e.fecha, servicio: e.servicio, precio: Math.round(+e.precio), motivo: texto(e.motivo, 40) }));
       }
       if (b.horario) {
         n.horario = {};

@@ -357,6 +357,7 @@ $("noSoyYo").onclick=()=>{cerrarSesion();modo4("inv")};
 $("log4").addEventListener("submit",async e=>{e.preventDefault();$("l4err").textContent="";
  try{sesion(await post("/api/cuenta/login",{email:$("l4mail").value,clave:$("l4pass").value}));$("l4pass").value=""}catch(err){$("l4err").textContent=err.message}});
 const serv=()=>info?.servicios.find(s=>s.id===st.servicio);
+const motivoDe=(s,f)=>(info.especiales||[]).find(e=>e.fecha===f&&e.servicio===s.id)?.motivo||"";
 const precioDe=(s,f)=>(info.especiales||[]).find(e=>e.fecha===f&&e.servicio===s.id)?.precio??s.precio;
 function nombreDia(f){if(f===info.hoy)return"Hoy";const[y,m,d]=info.hoy.split("-").map(Number);const t=new Date(y,m-1,d+1);
  const man=t.getFullYear()+"-"+String(t.getMonth()+1).padStart(2,"0")+"-"+String(t.getDate()).padStart(2,"0");return f===man?"Mañana":fd(f,{weekday:"long"})}
@@ -393,14 +394,14 @@ async function pintarDias(){
   catch(e){box.innerHTML=`<div class="vacio" style="grid-column:1/-1"><b>Ups</b>${esc(e.message)}</div>`;return}}
  const abiertos=diasEstado.filter(d=>d.estado!=="cerrado");
  box.innerHTML=abiertos.slice(0,verDias).map(d=>{const ll=d.estado==="lleno";
-  return`<button class="dia${ll?" lleno":""}" type="button" data-f="${d.fecha}" ${ll?"disabled":""}><b>${esc(nombreDia(d.fecha))}</b><small>${ll?"Lleno":esc(fd(d.fecha,{day:"numeric",month:"long"}))}${!ll&&precioDe(s,d.fecha)!==s.precio?"<br>"+clp(precioDe(s,d.fecha)):""}</small></button>`}).join("")||`<div class="vacio" style="grid-column:1/-1"><b>Sin días disponibles</b>Escríbenos para coordinar.</div>`;
+  return`<button class="dia${ll?" lleno":""}" type="button" data-f="${d.fecha}" ${ll?"disabled":""}><b>${esc(nombreDia(d.fecha))}</b><small>${ll?"Lleno":esc(fd(d.fecha,{day:"numeric",month:"long"}))}${!ll&&precioDe(s,d.fecha)!==s.precio?"<br>"+(motivoDe(s,d.fecha)?esc(motivoDe(s,d.fecha))+" · ":"")+clp(precioDe(s,d.fecha)):""}</small></button>`}).join("")||`<div class="vacio" style="grid-column:1/-1"><b>Sin días disponibles</b>Escríbenos para coordinar.</div>`;
  $("masDias").hidden=abiertos.length<=verDias;
 }
 $("masDias").onclick=()=>{verDias+=8;pintarDias()};
 $("dias").onclick=e=>{const b=e.target.closest("[data-f]");if(!b)return;st.fecha=b.dataset.f;st.hora=null;ir(3)};
 
 async function pintarHoras(){
- const s=serv();$("e3").innerHTML=`<b>${esc(s.nombre)}</b> · ${esc(nombreDia(st.fecha))} ${esc(fd(st.fecha,{day:"numeric",month:"short"}))} · ${clp(precioDe(s,st.fecha))}`;
+ const s=serv();$("e3").innerHTML=`<b>${esc(s.nombre)}</b> · ${esc(nombreDia(st.fecha))} ${esc(fd(st.fecha,{day:"numeric",month:"short"}))} · ${clp(precioDe(s,st.fecha))}${motivoDe(s,st.fecha)?" · "+esc(motivoDe(s,st.fecha)):""}`;
  const h=$("horas");h.innerHTML=`<div class="vacio">Buscando horas libres…</div>`;const id=++pedido;
  try{
   const d=await api(`/api/horas?fecha=${st.fecha}&servicio=${encodeURIComponent(st.servicio)}`);if(id!==pedido)return;
@@ -414,7 +415,7 @@ async function pintarHoras(){
 }
 $("horas").onclick=e=>{const b=e.target.closest("[data-h]");if(!b)return;st.hora=b.dataset.h;ir(4);setTimeout(()=>{if(!$("nombre").value)$("nombre").focus()},400)};
 
-function filas(s,f,h,p=precioDe(s,f)){return`<div><span>Servicio</span><b>${esc(s.nombre)}</b></div><div><span>Día</span><b>${esc(nombreDia(f))}, ${esc(fd(f,{day:"numeric",month:"long"}))}</b></div><div><span>Hora</span><b>${esc(h)}</b></div><div class="tot"><span>Total</span><b>${clp(p)}</b></div>`}
+function filas(s,f,h,p=precioDe(s,f)){return`<div><span>Servicio</span><b>${esc(s.nombre)}</b></div><div><span>Día</span><b>${esc(nombreDia(f))}, ${esc(fd(f,{day:"numeric",month:"long"}))}</b></div><div><span>Hora</span><b>${esc(h)}</b></div>${motivoDe(s,f)?`<div><span>Motivo</span><b>${esc(motivoDe(s,f))}</b></div>`:""}<div class="tot"><span>Total</span><b>${clp(p)}</b></div>`}
 function pintarResumen(){$("res4").innerHTML=filas(serv(),st.fecha,st.hora);$("err").textContent=""}
 
 $("frm").addEventListener("submit",async e=>{
