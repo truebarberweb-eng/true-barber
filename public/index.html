@@ -39,6 +39,8 @@ header h1 span{color:var(--red2)}
 .pasos i{flex:1;height:5px;border-radius:5px;background:#333;transition:background .2s}
 .pasos i.on{background:var(--red2)}
 header{position:relative}
+footer[hidden],.alPanel[hidden]{display:none}
+.alPanel{position:absolute;z-index:20;top:calc(12px + env(safe-area-inset-top));left:14px;height:40px;line-height:38px;padding:0 14px;border-radius:20px;border:1px solid #ffffff33;background:#0008;color:#fff;font-weight:600;font-size:14px;text-decoration:none}
 .alInicio{position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:20;height:46px;padding:0 18px;border-radius:23px;border:1px solid #ffffff33;background:var(--red);color:#fff;font-weight:700;font-size:15px;box-shadow:0 6px 18px #0009}
 .cuentaBtn{position:absolute;top:calc(12px + env(safe-area-inset-top));right:14px;height:40px;padding:0 14px;border-radius:20px;border:1px solid #ffffff33;background:#0008;color:#fff;font-weight:600;font-size:14px;max-width:46vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>
@@ -46,6 +48,7 @@ header{position:relative}
 <body>
 
 <button class="alInicio" id="alInicio" type="button" hidden>↑ Inicio</button>
+<a class="alPanel" id="alPanel" href="/admin" hidden>‹ Panel</a>
 <header>
  <button class="cuentaBtn" id="btnCuenta" type="button">Ingresar</button>
  <div class="wrap">
@@ -360,12 +363,15 @@ function nombreDia(f){if(f===info.hoy)return"Hoy";const[y,m,d]=info.hoy.split("-
 function ir(n){
  if(n!==8)vista=n;
  for(let i=1;i<=8;i++)$("s"+i).hidden=i!==n;
+ document.querySelector("footer").hidden=n!==1; // ubicación y enlaces solo en la pantalla inicial
  document.querySelectorAll(".pasos i").forEach((x,i)=>x.classList.toggle("on",n<=4?i<n:n===5));
  if(n===7)pintarMis();
  if(n===2)pintarDias();if(n===3)pintarHoras();if(n===4)pintarResumen();
  scrollTo({top:0,behavior:"smooth"});
  verInicio();
 }
+// Si se llegó desde "Ver página" del panel, se muestra cómo volver
+try{if(new URLSearchParams(location.search).has("panel"))sessionStorage.setItem("tb_panel","1");$("alPanel").hidden=sessionStorage.getItem("tb_panel")!=="1"}catch(e){$("alPanel").hidden=!location.search.includes("panel")}
 // Botón para volver al inicio: aparece en los pasos siguientes o al bajar por la página
 function verInicio(){$("alInicio").hidden=vista===1&&$("s8").hidden&&scrollY<150}
 addEventListener("scroll",verInicio,{passive:true});
