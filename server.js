@@ -45,6 +45,7 @@ async function initDb() {
     try { await q(`ALTER TABLE reservas ADD COLUMN ${col}`); } catch { /* ya existe */ }
   }
   await q(`CREATE TABLE IF NOT EXISTS avisos (endpoint TEXT PRIMARY KEY, datos TEXT NOT NULL, creado BIGINT NOT NULL)`);
+  await q(`CREATE TABLE IF NOT EXISTS recordatorios (clave TEXT PRIMARY KEY, creado BIGINT NOT NULL)`);
   await q(`CREATE TABLE IF NOT EXISTS bloqueos (
     id TEXT PRIMARY KEY, fecha TEXT NOT NULL, desde TEXT, hasta TEXT, motivo TEXT NOT NULL DEFAULT '')`);
   const r = await q(`SELECT valor FROM ajustes WHERE clave = $1`, ["config"]);
@@ -236,7 +237,7 @@ function fechaLarga(f) {
   const t = new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString("es-CL", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
-function plantilla(titulo, cuerpo, negocio) {
+function plantilla(titulo, cuerpo, negocio, boton = "Ver o cancelar mis reservas", pie = "Este correo se envió automáticamente al reservar.") {
   const base = BASE_URL();
   return `<!DOCTYPE html><html><body style="margin:0;background:#f2efea;font-family:Arial,Helvetica,sans-serif;color:#141414">
 <div style="max-width:520px;margin:0 auto;padding:24px 16px">
@@ -248,9 +249,9 @@ function plantilla(titulo, cuerpo, negocio) {
   <h1 style="font-size:22px;margin:0 0 14px">${titulo}</h1>
   ${cuerpo}
   ${negocio.direccion ? `<p style="color:#555;font-size:14px;margin:18px 0 0">📍 ${escH(negocio.direccion)}</p>` : ""}
-  ${base ? `<p style="margin:22px 0 0"><a href="${base}/" style="display:inline-block;background:#d42a2a;color:#fff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:12px">Ver o cancelar mis reservas</a></p>` : ""}
+  ${base ? `<p style="margin:22px 0 0"><a href="${base}/" style="display:inline-block;background:#d42a2a;color:#fff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:12px">${boton}</a></p>` : ""}
  </div>
- <p style="text-align:center;color:#888;font-size:12px">Este correo se envió automáticamente al reservar.</p>
+ <p style="text-align:center;color:#888;font-size:12px">${pie}</p>
 </div></body></html>`;
 }
 function tablaReserva(r) {
@@ -344,6 +345,18 @@ const ESTATICOS = {
 async function manejar(req, res) {
   const url = new URL(req.url, "http://x");
   const ruta = url.pathname.replace(/\/+$/, "") || "/";
+  // Baja de las invitaciones (con botón, para que un antivirus que abra el enlace no dé de baja solo)
+  if (ruta === "/baja") {
+    const email = String(url.searchParams.get("e") || "").toLowerCase(), t = url.searchParams.get("t") || "";
+    const valido = esEmail(email) && t === firmaBaja(email);
+    let texto = "El enlace no es válido.";
+    if (valido && req.method === "POST") {
+      await marcar(`baja:${email}`);
+      texto = "Listo, no te enviaremos más invitaciones. Los correos de tus reservas seguirán llegando.";
+    } else if (valido) texto = `¿Dejar de recibir invitaciones para volver?</p><form method="post"><button style="padding:14px 22px;border:0;border-radius:12px;background:#d42a2a;color:#fff;font-size:16px">Sí, darme de baja</button></form><p>`;
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+    return res.end(`<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>True Barber</title><body style="background:#0b0b0c;color:#fff;font-family:sans-serif;text-align:center;padding:48px 20px"><p>${texto}</p></body>`);
+  }
   const ip = (req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
   const m = req.method;
 
@@ -667,7 +680,63 @@ async function manejar(req, res) {
   return error(res, 404, "No encontrado");
 }
 
+// ---------- Recordatorios automáticos ----------
+const SEMANAS_SIN_VENIR = 14; // días desde la última hora para invitar a volver
+const firmaBaja = (email) => firmar("baja:" + email);
+// true solo la primera vez: así ningún correo se envía dos veces, aunque se reinicie el servidor
+async function marcar(clave) {
+  const r = await q(`INSERT INTO recordatorios (clave, creado) VALUES ($1, $2) ON CONFLICT (clave) DO NOTHING RETURNING clave`, [clave, Date.now()]);
+  return r.length > 0;
+}
+const fechaCL = (ms) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(ms));
+
+async function recordarHoy(hoy, negocio) {
+  if (hoy.min < 8 * 60) return; // desde las 08:00
+  const filas = await q(`SELECT * FROM reservas WHERE fecha = $1 AND estado = 'pendiente'`, [hoy.fecha]);
+  for (const r of filas) {
+    // Quien reservó hoy mismo ya recibió la confirmación
+    if (!esEmail(r.email) || toMin(r.hora) <= hoy.min || fechaCL(Number(r.creado)) >= hoy.fecha) continue;
+    if (!(await marcar(`hoy:${r.id}:${r.fecha}`))) continue;
+    await enviarCorreo(r.email, `Hoy tienes hora a las ${r.hora} ✂️`,
+      plantilla("¡Hoy te toca corte!", `<p>Hola ${escH(r.nombre)}, te recordamos tu hora de hoy.</p>${tablaReserva(r)}<p>Si no puedes venir, cancélala para liberar el espacio.</p>`,
+        negocio, "Ver o cancelar mi hora", "Recordatorio automático de tu reserva."));
+  }
+}
+
+async function invitarAVolver(hoy, negocio) {
+  if (hoy.min < 11 * 60 || hoy.min >= 20 * 60) return; // en horario prudente
+  const filas = await q(`SELECT email, nombre, fecha FROM reservas WHERE email <> '' AND estado <> 'cancelada' ORDER BY fecha`);
+  const ultima = new Map(); // queda la hora más reciente (o futura) de cada correo
+  for (const r of filas) ultima.set(r.email.toLowerCase(), r);
+  // Tope de 30 días para no escribir de golpe a clientes muy antiguos
+  const desde = sumarDias(hoy.fecha, -30), hasta = sumarDias(hoy.fecha, -SEMANAS_SIN_VENIR);
+  const base = BASE_URL();
+  for (const [email, r] of ultima) {
+    if (!base || !esEmail(email) || r.fecha < desde || r.fecha > hasta) continue;
+    if ((await q(`SELECT clave FROM recordatorios WHERE clave = $1`, [`baja:${email}`])).length) continue;
+    if (!(await marcar(`vuelve:${email}:${r.fecha}`))) continue;
+    const baja = `${base}/baja?e=${encodeURIComponent(email)}&t=${firmaBaja(email)}`;
+    await enviarCorreo(email, "¿Ya toca corte? ✂️",
+      plantilla("Tu mejor versión está a un corte de distancia 💈", `<p>Hola ${escH(r.nombre)}, ya van un par de semanas desde tu última visita. Ese corte está pidiendo un repaso: elige tu hora cuando quieras.</p>`,
+        negocio, "Reservar mi hora", `<a href="${baja}" style="color:#888">No quiero recibir más estas invitaciones</a>`));
+  }
+}
+
+let enviandoRecordatorios = false;
+async function revisarRecordatorios() {
+  if (enviandoRecordatorios) return;
+  enviandoRecordatorios = true;
+  try {
+    const hoy = ahoraCL(), { negocio } = await getConfig();
+    await recordarHoy(hoy, negocio);
+    await invitarAVolver(hoy, negocio);
+  } catch (e) { console.error("Error en recordatorios", e); }
+  enviandoRecordatorios = false;
+}
+
 initDb().then(prepararPush).then(() => {
+  setTimeout(revisarRecordatorios, 30 * 1000);
+  setInterval(revisarRecordatorios, 10 * 60 * 1000);
   http.createServer((req, res) => {
     manejar(req, res).catch((e) => { console.error(e); if (!res.headersSent) error(res, 500, "Error del servidor. Intenta de nuevo."); });
   }).listen(PORT, () => console.log("True Barber escuchando en puerto " + PORT));
