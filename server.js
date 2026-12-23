@@ -278,13 +278,23 @@ async function prepararPush() {
   }
   webpush.setVapidDetails("mailto:" + (process.env.SMTP_USER || "avisos@truebarber.cl"), clavesPush.publicKey, clavesPush.privateKey);
 }
+// Devuelve cuántos avisos salieron y deja en el registro el motivo de los que fallan
 async function avisarAnfitrion(titulo, cuerpo) {
-  if (!webpush || !clavesPush) return;
+  if (!webpush || !clavesPush) return { total: 0, enviados: 0, error: "Avisos no disponibles en el servidor" };
   const subs = await q(`SELECT endpoint, datos FROM avisos`);
-  for (const s of subs) {
-    webpush.sendNotification(JSON.parse(s.datos), JSON.stringify({ titulo, cuerpo, url: "/admin" }), { TTL: 3600 })
-      .catch((e) => { if (e.statusCode === 404 || e.statusCode === 410) q(`DELETE FROM avisos WHERE endpoint = $1`, [s.endpoint]); });
-  }
+  let enviados = 0, error = "";
+  await Promise.all(subs.map(async (s) => {
+    try {
+      await webpush.sendNotification(JSON.parse(s.datos), JSON.stringify({ titulo, cuerpo, url: "/admin" }), { TTL: 3600, urgency: "high" });
+      enviados++;
+    } catch (e) {
+      error = String(e.statusCode || e.message);
+      console.error("No se pudo enviar aviso:", e.statusCode || "", e.body || e.message);
+      if (e.statusCode === 404 || e.statusCode === 410) await q(`DELETE FROM avisos WHERE endpoint = $1`, [s.endpoint]);
+    }
+  }));
+  console.log(`Aviso "${titulo.split(":")[0]}": ${enviados} de ${subs.length} equipos`);
+  return { total: subs.length, enviados, error };
 }
 
 async function correosReserva(r, tipo) {
@@ -617,8 +627,8 @@ async function manejar(req, res) {
       return enviar(res, 200, { ok: true });
     }
     if (m === "POST" && ruta === "/api/admin/avisos/prueba") {
-      await avisarAnfitrion("¡Avisos activados!", "Así te llegará cada reserva nueva 💈");
-      return enviar(res, 200, { ok: true });
+      const aviso = await avisarAnfitrion("¡Avisos activados!", "Así te llegará cada reserva nueva 💈");
+      return enviar(res, 200, { ok: true, ...aviso });
     }
 
     if (m === "GET" && ruta === "/api/admin/clientes") {

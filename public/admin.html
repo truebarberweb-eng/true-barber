@@ -602,7 +602,7 @@ async function activarAvisos(){
 }
 $("avNo").onclick=()=>{try{localStorage.setItem("tb_av_no","1")}catch(e){}$("avBanner").hidden=true};
 $("avOn").onclick=activarAvisos;$("avBan").onclick=activarAvisos;
-$("avTest").onclick=async()=>{try{await api("/api/admin/avisos/prueba",{method:"POST",body:"{}"});toast("Aviso de prueba enviado")}catch(e){toast(e.message)}};
+$("avTest").onclick=async()=>{try{const d=await api("/api/admin/avisos/prueba",{method:"POST",body:"{}"});toast(d.enviados?"Aviso enviado a "+d.enviados+" equipo(s)":d.total?"Falló el envío (error "+d.error+"). Desactiva y activa los avisos":"No hay ningún equipo con avisos activados")}catch(e){toast(e.message)}};
 $("avOff").onclick=async()=>{try{const sub=await swReg.pushManager.getSubscription();if(sub){await api("/api/admin/avisos/borrar",{method:"POST",body:JSON.stringify({endpoint:sub.endpoint})});await sub.unsubscribe()}toast("Avisos desactivados")}catch(e){toast(e.message)}estadoAvisos()};
 
 async function iniciar(){
