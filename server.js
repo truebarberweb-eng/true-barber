@@ -77,6 +77,7 @@ const DEFAULT_CONFIG = {
   },
   intervalo: 30, // cada cuántos minutos se ofrece una hora
   anticipacion: 60, // minutos mínimos antes de reservar
+  horasFijas: "10:00, 11:00, 12:00, 16:00, 17:00, 18:00, 19:00, 20:00", // vacío = cada "intervalo" minutos
   especiales: [], // precios distintos en fechas puntuales: { fecha, servicio, precio }
   diasAdelante: 30, // hasta cuántos días adelante se puede reservar
   maxPorTelefono: 2, // reservas futuras activas por teléfono
@@ -98,6 +99,13 @@ async function guardarConfig(c) {
 function precioDe(cfg, s, fecha) {
   const e = (cfg.especiales || []).find((x) => x.fecha === fecha && x.servicio === s.id);
   return e ? e.precio : +s.precio;
+}
+
+// "10:00, 11, 16:00" -> ["10:00","11:00","16:00"] (ordenadas y sin repetir)
+function listaHoras(s) {
+  const out = String(s || "").split(/[,;\s]+/).map((x) => /^([01]?\d|2[0-3])(?::([0-5]\d))?$/.exec(x)).filter(Boolean)
+    .map((m) => m[1].padStart(2, "0") + ":" + (m[2] || "00"));
+  return [...new Set(out)].sort();
 }
 
 // ---------- Fechas (hora de Chile) ----------
@@ -137,12 +145,15 @@ async function horasDelDia(fecha, duracion, { admin = false, excluir = null, sol
   const ini = toMin(h.abre), fin = toMin(h.cierra), paso = Math.max(5, +cfg.intervalo || 30);
   // Un servicio con hora fija se ofrece solo a esa hora; el resto, cada "paso" minutos
   const inicios = [];
+  const fijas = esHora(solo) ? [] : listaHoras(cfg.horasFijas);
   if (esHora(solo)) inicios.push(toMin(solo));
+  else if (fijas.length) inicios.push(...fijas.map(toMin));
   else for (let t = ini; t + duracion <= fin; t += paso) inicios.push(t);
   for (const t of inicios) {
-    if (t < ini || t + duracion > fin) continue;
+    // Las horas fijas se respetan tal cual: no dependen de la apertura, el cierre ni el almuerzo
+    if (!fijas.length && (t < ini || t + duracion > fin)) continue;
     if (!admin && fecha === hoy.fecha && t < hoy.min + (+cfg.anticipacion || 0)) continue; // ya pasó
-    if (alm && t < alm[1] && t + duracion > alm[0]) continue; // almuerzo: no se muestra
+    if (!fijas.length && alm && t < alm[1] && t + duracion > alm[0]) continue; // almuerzo: no se muestra
     out.push({ hora: toHora(t), libre: !ocupado.some(([a, b]) => t < b && t + duracion > a) });
   }
   return out;
@@ -674,6 +685,7 @@ async function manejar(req, res) {
           duracion: Math.max(5, Math.min(480, Math.round(+s.duracion || 30))), desc: texto(s.desc, 160), solo: esHora(s.solo) ? s.solo : "",
         }));
       }
+      if (b.horasFijas !== undefined) n.horasFijas = listaHoras(texto(b.horasFijas, 400)).join(", ");
       if (Array.isArray(b.especiales)) {
         n.especiales = b.especiales.slice(0, 100)
           .filter((e) => esFecha(e.fecha) && n.servicios.some((s) => s.id === e.servicio) && +e.precio > 0)

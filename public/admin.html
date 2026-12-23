@@ -293,6 +293,8 @@ label{display:grid;gap:4px;font-size:13px;color:var(--mut);font-weight:500}
  <div class="card">
   <h2>Horario de atención</h2>
   <p>Almuerzo en formato 14:00-15:00 (déjalo vacío si no cierras).</p>
+  <label>Horas fijas para reservar (separadas por coma)<input id="rFijas" placeholder="10:00, 11:00, 12:00, 16:00"></label>
+  <p style="margin:6px 0 12px;font-size:13px;color:var(--mut)">Se ofrecen solo estas horas en los días marcados abajo. Si lo dejas vacío, se calculan según apertura, cierre y almuerzo.</p>
   <div id="hor"></div>
  </div>
  <div class="card">
@@ -575,7 +577,7 @@ async function ajustes(){
  $("srvs").innerHTML=cfg.servicios.map(filaSrv).join("");
  $("esps").innerHTML=(cfg.especiales||[]).filter(e=>e.fecha>=ymd(new Date())).map(filaEsp).join("");
  $("hor").innerHTML=[1,2,3,4,5,6,0].map(d=>{const h=cfg.horario[d];return`<div class="hdia" data-d="${d}"><label class="chk"><input type="checkbox" class="hA" ${h?"checked":""}> ${DIAS[d]}</label><label>Abre<input type="time" class="hO" step="900" value="${h?.abre||"10:00"}"></label><label>Cierra<input type="time" class="hC" step="900" value="${h?.cierra||"20:00"}"></label><label>Almuerzo<input class="hL" placeholder="14:00-15:00" value="${esc(h?.almuerzo||"")}"></label></div>`}).join("");
- $("rInt").value=cfg.intervalo;$("rAnt").value=cfg.anticipacion;$("rDias").value=cfg.diasAdelante;$("rMax").value=cfg.maxPorTelefono;
+ $("rFijas").value=cfg.horasFijas||"";$("rInt").value=cfg.intervalo;$("rAnt").value=cfg.anticipacion;$("rDias").value=cfg.diasAdelante;$("rMax").value=cfg.maxPorTelefono;
 }
 $("addSrv").onclick=()=>{$("srvs").insertAdjacentHTML("beforeend",filaSrv({nombre:"",precio:0,duracion:30}));$("srvs").lastElementChild.querySelector(".sN").focus()};
 $("srvs").onclick=e=>{const x=e.target.closest(".x");if(x)x.closest(".srv").remove()};
@@ -586,7 +588,7 @@ $("guardar").onclick=async()=>{
  const especiales=[...document.querySelectorAll(".esp")].map(r=>({fecha:r.querySelector(".eF").value,servicio:r.querySelector(".eS").value,precio:r.querySelector(".eP").value}));
  if(especiales.some(e=>!e.fecha||!(+e.precio>0))){$("aErr").textContent="Completa la fecha y el precio de cada precio especial.";return}
  const horario={};document.querySelectorAll(".hdia").forEach(r=>{horario[r.dataset.d]=r.querySelector(".hA").checked?{abre:r.querySelector(".hO").value,cierra:r.querySelector(".hC").value,almuerzo:r.querySelector(".hL").value}:null});
- const b={negocio:{nombre:$("nNombre").value,lema:$("nLema").value,whatsapp:$("nWa").value.replace(/\D/g,""),instagram:$("nIg").value,direccion:$("nDir").value,mapa:$("nMapa").value.trim(),email:$("nMail").value.trim()},servicios,especiales,horario,intervalo:$("rInt").value,anticipacion:$("rAnt").value,diasAdelante:$("rDias").value,maxPorTelefono:$("rMax").value};
+ const b={negocio:{nombre:$("nNombre").value,lema:$("nLema").value,whatsapp:$("nWa").value.replace(/\D/g,""),instagram:$("nIg").value,direccion:$("nDir").value,mapa:$("nMapa").value.trim(),email:$("nMail").value.trim()},servicios,especiales,horario,horasFijas:$("rFijas").value,intervalo:$("rInt").value,anticipacion:$("rAnt").value,diasAdelante:$("rDias").value,maxPorTelefono:$("rMax").value};
  try{cfg=await api("/api/admin/ajustes",{method:"PUT",body:JSON.stringify(b)});ajustes();toast("Cambios guardados ✓")}catch(err){$("aErr").textContent=err.message}
 };
 
