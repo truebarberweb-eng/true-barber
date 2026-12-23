@@ -159,6 +159,9 @@ label{display:grid;gap:4px;font-size:13px;color:var(--mut);font-weight:500}
 .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin-bottom:16px}
 .card h2{font:400 20px 'Alfa Slab One',Georgia,serif;margin:0 0 12px;color:var(--red2)}
 .card>p{color:var(--mut);font-size:14px;margin:-6px 0 12px}
+.esp{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 0;border-top:1px solid var(--line)}
+.esp input,.esp select{width:100%}
+.esp .x{align-self:end;height:44px;border-radius:12px;border:1px solid var(--line);background:none;color:var(--red2);font-size:22px}
 #ctas summary{cursor:pointer;font:400 20px 'Alfa Slab One',Georgia,serif;color:var(--red2)}
 #ctasL{margin-top:10px;max-height:360px;overflow:auto}
 #ctasL div{padding:10px 0;border-top:1px solid var(--line);font-size:14px;color:var(--mut);overflow-wrap:anywhere}
@@ -280,6 +283,12 @@ label{display:grid;gap:4px;font-size:13px;color:var(--mut);font-weight:500}
   <h2>Servicios</h2>
   <div id="srvs"></div>
   <button class="btn" id="addSrv" type="button" style="margin-top:12px;width:100%">+ Agregar servicio</button>
+ </div>
+ <div class="card">
+  <h2>Precios especiales</h2>
+  <p>Cobra un precio distinto en una fecha puntual, como Año Nuevo.</p>
+  <div id="esps"></div>
+  <button class="btn" id="addEsp" type="button" style="margin-top:12px;width:100%">+ Agregar precio especial</button>
  </div>
  <div class="card">
   <h2>Horario de atención</h2>
@@ -466,8 +475,8 @@ async function chips(){
   $("rChips").innerHTML=r.horas.length?r.horas.map(h=>`<button type="button" data-h="${h}" class="${$("rH").value===h?"on":""}">${h}</button>`).join(""):`<span style="color:var(--mut);font-size:13px">Sin horas libres ese día (igual puedes escribir una hora).</span>`}catch(e){}
 }
 $("rChips").onclick=e=>{const b=e.target.closest("[data-h]");if(b){$("rH").value=b.dataset.h;$("rChips").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b))}};
-$("rS").onchange=()=>{const s=cfg.servicios.find(x=>x.id===$("rS").value);if(s){$("rP").value=s.precio;$("rD").value=s.duracion;chips()}};
-$("rF").onchange=chips;$("rD").onchange=chips;
+$("rS").onchange=()=>{const s=cfg.servicios.find(x=>x.id===$("rS").value);if(s){$("rP").value=precioEn(s,$("rF").value);$("rD").value=s.duracion;chips()}};
+$("rF").onchange=()=>{const s=cfg.servicios.find(x=>x.id===$("rS").value);if(s&&!editId)$("rP").value=precioEn(s,$("rF").value);chips()};$("rD").onchange=chips;
 $("rCan").onclick=()=>$("dlg").close();
 $("fR").addEventListener("submit",async e=>{
  e.preventDefault();$("rErr").textContent="";
@@ -548,7 +557,11 @@ $("fBl").addEventListener("submit",async e=>{
 });
 
 // ---- Ajustes ----
-function filaSrv(s){return`<div class="srv" data-id="${esc(s.id||"")}"><label>Servicio<input class="sN" value="${esc(s.nombre)}" maxlength="60"></label><label>Precio $<input class="sP" type="number" min="0" step="500" value="${+s.precio||0}"></label><label>Minutos<input class="sD" type="number" min="5" step="5" value="${+s.duracion||30}"></label><button class="x" type="button" aria-label="Quitar servicio">×</button><label class="d">Descripción<input class="sDe" value="${esc(s.desc||"")}" maxlength="160"></label></div>`}
+function filaSrv(s){return`<div class="srv" data-id="${esc(s.id||"")}"><label>Servicio<input class="sN" value="${esc(s.nombre)}" maxlength="60"></label><label>Precio $<input class="sP" type="number" min="0" step="500" value="${+s.precio||0}"></label><label>Minutos<input class="sD" type="number" min="5" step="5" value="${+s.duracion||30}"></label><button class="x" type="button" aria-label="Quitar servicio">×</button><label class="d">Solo a las (opcional, vacío = todo el día)<input class="sH" type="time" step="900" value="${esc(s.solo||"")}"></label><label class="d">Descripción<input class="sDe" value="${esc(s.desc||"")}" maxlength="160"></label></div>`}
+function filaEsp(e){return`<div class="esp"><label>Fecha<input class="eF" type="date" value="${esc(e.fecha||"")}"></label><label>Servicio<select class="eS">${cfg.servicios.map(s=>`<option value="${esc(s.id)}" ${s.id===e.servicio?"selected":""}>${esc(s.nombre)}</option>`).join("")}</select></label><label>Precio $<input class="eP" type="number" min="0" step="500" value="${e.precio||""}"></label><button class="x" type="button" aria-label="Quitar precio especial">×</button></div>`}
+$("addEsp").onclick=()=>$("esps").insertAdjacentHTML("beforeend",filaEsp({}));
+$("esps").onclick=e=>{const x=e.target.closest(".x");if(x)x.closest(".esp").remove()};
+const precioEn=(s,f)=>(cfg.especiales||[]).find(e=>e.fecha===f&&e.servicio===s.id)?.precio??s.precio;
 async function cuentas(){
  try{const d=await api("/api/admin/clientes");$("ctasN").textContent="("+d.clientes.length+")";
   $("ctasL").innerHTML=d.clientes.length?d.clientes.map(c=>`<div><b>${esc(c.nombre)}</b>${esc(c.telefono)} · ${esc(c.email)}<br>Desde el ${esc(new Date(c.creado).toLocaleDateString("es-CL"))}</div>`).join(""):"<div>Todavía nadie ha creado una cuenta.</div>";
@@ -560,6 +573,7 @@ async function ajustes(){
  $("lnk").value=location.origin+"/";
  const n=cfg.negocio||{};$("nNombre").value=n.nombre||"";$("nLema").value=n.lema||"";$("nWa").value=n.whatsapp||"";$("nIg").value=n.instagram||"";$("nDir").value=n.direccion||"";$("nMapa").value=n.mapa||"";$("nMail").value=n.email||"";
  $("srvs").innerHTML=cfg.servicios.map(filaSrv).join("");
+ $("esps").innerHTML=(cfg.especiales||[]).filter(e=>e.fecha>=ymd(new Date())).map(filaEsp).join("");
  $("hor").innerHTML=[1,2,3,4,5,6,0].map(d=>{const h=cfg.horario[d];return`<div class="hdia" data-d="${d}"><label class="chk"><input type="checkbox" class="hA" ${h?"checked":""}> ${DIAS[d]}</label><label>Abre<input type="time" class="hO" step="900" value="${h?.abre||"10:00"}"></label><label>Cierra<input type="time" class="hC" step="900" value="${h?.cierra||"20:00"}"></label><label>Almuerzo<input class="hL" placeholder="14:00-15:00" value="${esc(h?.almuerzo||"")}"></label></div>`}).join("");
  $("rInt").value=cfg.intervalo;$("rAnt").value=cfg.anticipacion;$("rDias").value=cfg.diasAdelante;$("rMax").value=cfg.maxPorTelefono;
 }
@@ -568,9 +582,11 @@ $("srvs").onclick=e=>{const x=e.target.closest(".x");if(x)x.closest(".srv").remo
 $("copiar").onclick=async()=>{try{await navigator.clipboard.writeText($("lnk").value);toast("Link copiado")}catch(e){$("lnk").select()}};
 $("guardar").onclick=async()=>{
  $("aErr").textContent="";
- const servicios=[...document.querySelectorAll(".srv")].map(r=>({id:r.dataset.id||r.querySelector(".sN").value.toLowerCase().normalize("NFD").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,""),nombre:r.querySelector(".sN").value,precio:r.querySelector(".sP").value,duracion:r.querySelector(".sD").value,desc:r.querySelector(".sDe").value})).filter(s=>s.nombre.trim());
+ const servicios=[...document.querySelectorAll(".srv")].map(r=>({id:r.dataset.id||r.querySelector(".sN").value.toLowerCase().normalize("NFD").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,""),nombre:r.querySelector(".sN").value,precio:r.querySelector(".sP").value,duracion:r.querySelector(".sD").value,desc:r.querySelector(".sDe").value,solo:r.querySelector(".sH").value})).filter(s=>s.nombre.trim());
+ const especiales=[...document.querySelectorAll(".esp")].map(r=>({fecha:r.querySelector(".eF").value,servicio:r.querySelector(".eS").value,precio:r.querySelector(".eP").value}));
+ if(especiales.some(e=>!e.fecha||!(+e.precio>0))){$("aErr").textContent="Completa la fecha y el precio de cada precio especial.";return}
  const horario={};document.querySelectorAll(".hdia").forEach(r=>{horario[r.dataset.d]=r.querySelector(".hA").checked?{abre:r.querySelector(".hO").value,cierra:r.querySelector(".hC").value,almuerzo:r.querySelector(".hL").value}:null});
- const b={negocio:{nombre:$("nNombre").value,lema:$("nLema").value,whatsapp:$("nWa").value.replace(/\D/g,""),instagram:$("nIg").value,direccion:$("nDir").value,mapa:$("nMapa").value.trim(),email:$("nMail").value.trim()},servicios,horario,intervalo:$("rInt").value,anticipacion:$("rAnt").value,diasAdelante:$("rDias").value,maxPorTelefono:$("rMax").value};
+ const b={negocio:{nombre:$("nNombre").value,lema:$("nLema").value,whatsapp:$("nWa").value.replace(/\D/g,""),instagram:$("nIg").value,direccion:$("nDir").value,mapa:$("nMapa").value.trim(),email:$("nMail").value.trim()},servicios,especiales,horario,intervalo:$("rInt").value,anticipacion:$("rAnt").value,diasAdelante:$("rDias").value,maxPorTelefono:$("rMax").value};
  try{cfg=await api("/api/admin/ajustes",{method:"PUT",body:JSON.stringify(b)});ajustes();toast("Cambios guardados ✓")}catch(err){$("aErr").textContent=err.message}
 };
 

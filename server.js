@@ -77,6 +77,7 @@ const DEFAULT_CONFIG = {
   },
   intervalo: 30, // cada cuántos minutos se ofrece una hora
   anticipacion: 60, // minutos mínimos antes de reservar
+  especiales: [], // precios distintos en fechas puntuales: { fecha, servicio, precio }
   diasAdelante: 30, // hasta cuántos días adelante se puede reservar
   maxPorTelefono: 2, // reservas futuras activas por teléfono
 };
@@ -91,6 +92,12 @@ async function getConfig() {
 async function guardarConfig(c) {
   await q(`INSERT INTO ajustes (clave, valor) VALUES ($1, $2) ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor`, ["config", JSON.stringify(c)]);
   cacheConfig = c;
+}
+
+// Precio de un servicio en una fecha (considera los precios especiales)
+function precioDe(cfg, s, fecha) {
+  const e = (cfg.especiales || []).find((x) => x.fecha === fecha && x.servicio === s.id);
+  return e ? e.precio : +s.precio;
 }
 
 // ---------- Fechas (hora de Chile) ----------
@@ -111,7 +118,7 @@ function rango(s) { // "14:00-15:00" -> [840,900]
 }
 
 // Todas las horas del día con su estado: [{ hora, libre }] (null si cierra ese día)
-async function horasDelDia(fecha, duracion, { admin = false, excluir = null } = {}) {
+async function horasDelDia(fecha, duracion, { admin = false, excluir = null, solo = "" } = {}) {
   const cfg = await getConfig();
   const hoy = ahoraCL();
   if (!admin && (fecha < hoy.fecha || fecha > sumarDias(hoy.fecha, cfg.diasAdelante))) return null;
@@ -128,7 +135,12 @@ async function horasDelDia(fecha, duracion, { admin = false, excluir = null } = 
   }
   const out = [];
   const ini = toMin(h.abre), fin = toMin(h.cierra), paso = Math.max(5, +cfg.intervalo || 30);
-  for (let t = ini; t + duracion <= fin; t += paso) {
+  // Un servicio con hora fija se ofrece solo a esa hora; el resto, cada "paso" minutos
+  const inicios = [];
+  if (esHora(solo)) inicios.push(toMin(solo));
+  else for (let t = ini; t + duracion <= fin; t += paso) inicios.push(t);
+  for (const t of inicios) {
+    if (t < ini || t + duracion > fin) continue;
     if (!admin && fecha === hoy.fecha && t < hoy.min + (+cfg.anticipacion || 0)) continue; // ya pasó
     if (alm && t < alm[1] && t + duracion > alm[0]) continue; // almuerzo: no se muestra
     out.push({ hora: toHora(t), libre: !ocupado.some(([a, b]) => t < b && t + duracion > a) });
@@ -378,7 +390,7 @@ async function manejar(req, res) {
       dias.push({ fecha: f, abierto: !!cfg.horario[diaSemana(f)] && !cerrados.has(f) });
     }
     const { email: _privado, ...negocioPublico } = cfg.negocio;
-    return enviar(res, 200, { negocio: negocioPublico, servicios: cfg.servicios, horario: cfg.horario, hoy: hoy.fecha, dias });
+    return enviar(res, 200, { negocio: negocioPublico, servicios: cfg.servicios, especiales: (cfg.especiales || []).filter((x) => x.fecha >= hoy.fecha), horario: cfg.horario, hoy: hoy.fecha, dias });
   }
 
   if (m === "GET" && ruta === "/api/horas") {
@@ -386,7 +398,7 @@ async function manejar(req, res) {
     const fecha = url.searchParams.get("fecha");
     const s = cfg.servicios.find((x) => x.id === url.searchParams.get("servicio"));
     if (!esFecha(fecha) || !s) return error(res, 400, "Datos inválidos");
-    const todas = (await horasDelDia(fecha, +s.duracion)) || [];
+    const todas = (await horasDelDia(fecha, +s.duracion, { solo: s.solo })) || [];
     return enviar(res, 200, { horas: todas.filter((x) => x.libre).map((x) => x.hora), todas });
   }
 
@@ -397,7 +409,7 @@ async function manejar(req, res) {
     const hoy = ahoraCL().fecha, dias = [];
     for (let i = 0; i <= cfg.diasAdelante; i++) {
       const f = sumarDias(hoy, i);
-      const t = await horasDelDia(f, +s.duracion);
+      const t = await horasDelDia(f, +s.duracion, { solo: s.solo });
       dias.push({ fecha: f, estado: !t || !t.length ? "cerrado" : t.some((x) => x.libre) ? "libre" : "lleno" });
     }
     return enviar(res, 200, { hoy, dias });
@@ -418,14 +430,14 @@ async function manejar(req, res) {
     if (digitos(tel).length < 8) return error(res, 400, "Escribe un teléfono válido.");
     if (!esEmail(email)) return error(res, 400, "Escribe un correo válido para enviarte la confirmación.");
     return enFila(async () => {
-      const libres = await horasLibres(b.fecha, +s.duracion);
+      const libres = await horasLibres(b.fecha, +s.duracion, { solo: s.solo });
       if (!libres.includes(b.hora)) return error(res, 409, "Esa hora se acaba de ocupar. Elige otra.");
       const hoy = ahoraCL().fecha;
       const fin9 = digitos(tel).slice(-9);
       const prev = await q(`SELECT telefono, estado FROM reservas WHERE fecha >= $1`, [hoy]);
       const activas = prev.filter((r) => r.estado === "pendiente" && digitos(r.telefono).slice(-9) === fin9).length;
       if (activas >= (+cfg.maxPorTelefono || 2)) return error(res, 409, "Ya tienes reservas pendientes con este teléfono. Escríbenos para cambiarlas.");
-      const r = { id: codigo(), fecha: b.fecha, hora: b.hora, duracion: +s.duracion, servicio: s.nombre, precio: +s.precio, nombre, telefono: tel, email, cliente_id: cli ? cli.id : null, estado: "pendiente", nota: "", origen: "web", creado: Date.now() };
+      const r = { id: codigo(), fecha: b.fecha, hora: b.hora, duracion: +s.duracion, servicio: s.nombre, precio: precioDe(cfg, s, b.fecha), nombre, telefono: tel, email, cliente_id: cli ? cli.id : null, estado: "pendiente", nota: "", origen: "web", creado: Date.now() };
       await q(`INSERT INTO reservas (id, fecha, hora, duracion, servicio, precio, nombre, telefono, email, cliente_id, estado, nota, origen, creado) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
         [r.id, r.fecha, r.hora, r.duracion, r.servicio, r.precio, r.nombre, r.telefono, r.email, r.cliente_id, r.estado, r.nota, r.origen, r.creado]);
       correosReserva(r, "nueva");
@@ -659,8 +671,13 @@ async function manejar(req, res) {
         n.servicios = b.servicios.slice(0, 30).map((s, i) => ({
           id: texto(s.id, 40).replace(/[^a-z0-9-]/gi, "") || "s" + i + Date.now().toString(36),
           nombre: texto(s.nombre, 60) || "Servicio", precio: Math.max(0, Math.round(+s.precio || 0)),
-          duracion: Math.max(5, Math.min(480, Math.round(+s.duracion || 30))), desc: texto(s.desc, 160),
+          duracion: Math.max(5, Math.min(480, Math.round(+s.duracion || 30))), desc: texto(s.desc, 160), solo: esHora(s.solo) ? s.solo : "",
         }));
+      }
+      if (Array.isArray(b.especiales)) {
+        n.especiales = b.especiales.slice(0, 100)
+          .filter((e) => esFecha(e.fecha) && n.servicios.some((s) => s.id === e.servicio) && +e.precio > 0)
+          .map((e) => ({ fecha: e.fecha, servicio: e.servicio, precio: Math.round(+e.precio) }));
       }
       if (b.horario) {
         n.horario = {};
