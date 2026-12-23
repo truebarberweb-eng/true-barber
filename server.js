@@ -155,10 +155,11 @@ async function horasDelDia(fecha, duracion, { admin = false, excluir = null, sol
   else if (fijas.length) inicios.push(...fijas.map(toMin));
   else for (let t = ini; t + duracion <= fin; t += paso) inicios.push(t);
   for (const t of inicios) {
-    // Las horas fijas se respetan tal cual: no dependen de la apertura, el cierre ni el almuerzo
-    if (!fijas.length && (t < ini || t + duracion > fin)) continue;
+    // Las horas fijas (generales o de un servicio) se respetan tal cual: no dependen de apertura, cierre ni almuerzo
+    const exacta = fijas.length || esHora(solo);
+    if (!exacta && (t < ini || t + duracion > fin)) continue;
     if (!admin && fecha === hoy.fecha && t < hoy.min + (+cfg.anticipacion || 0)) continue; // ya pasó
-    if (!fijas.length && alm && t < alm[1] && t + duracion > alm[0]) continue; // almuerzo: no se muestra
+    if (!exacta && alm && t < alm[1] && t + duracion > alm[0]) continue; // almuerzo: no se muestra
     out.push({ hora: toHora(t), libre: !ocupado.some(([a, b]) => t < b && t + duracion > a) });
   }
   return out;
