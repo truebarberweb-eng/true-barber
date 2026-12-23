@@ -557,8 +557,14 @@ async function manejar(req, res) {
       return enviar(res, 200, { reserva: n });
     }
     if (mr && m === "DELETE") {
+      const r = (await q(`SELECT * FROM reservas WHERE id = $1`, [mr[1]]))[0];
       await q(`DELETE FROM reservas WHERE id = $1`, [mr[1]]);
-      return enviar(res, 200, { ok: true });
+      // Si era una hora que aún no pasaba, se le avisa al cliente
+      const hoy = ahoraCL();
+      const avisado = !!r && r.estado === "pendiente" && esEmail(r.email) && (r.fecha > hoy.fecha || (r.fecha === hoy.fecha && toMin(r.hora) > hoy.min));
+      if (avisado) enviarCorreo(r.email, `Reserva cancelada: ${fechaLarga(r.fecha)} ${r.hora}`,
+        plantilla("La barbería canceló tu reserva", `${tablaReserva(r)}<p>Disculpa las molestias. Puedes reservar otra hora cuando quieras.</p>`, cfg.negocio));
+      return enviar(res, 200, { ok: true, avisado });
     }
 
     if (m === "GET" && ruta === "/api/admin/bloqueos") {

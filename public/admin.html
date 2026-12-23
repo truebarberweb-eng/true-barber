@@ -470,7 +470,7 @@ $("fR").addEventListener("submit",async e=>{
 });
 $("rDel").onclick=async()=>{
  if($("rDel").dataset.c!=="1"){$("rDel").dataset.c="1";$("rDel").textContent="¿Seguro?";return}
- try{await api("/api/admin/reservas/"+editId,{method:"DELETE"});$("dlg").close();await cargar();toast("Reserva borrada")}catch(err){$("rErr").textContent=err.message}
+ try{const d=await api("/api/admin/reservas/"+editId,{method:"DELETE"});$("dlg").close();await cargar();toast(d.avisado?"Reserva borrada. Enviando aviso al cliente":"Reserva borrada (sin aviso por correo)")}catch(err){$("rErr").textContent=err.message}
 };
 $("nueva").onclick=()=>abrir();
 
