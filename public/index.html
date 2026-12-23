@@ -295,6 +295,7 @@ footer summary{cursor:pointer;text-align:center;color:var(--ink);font-weight:600
 footer ul{list-style:none;padding:0;margin:10px 0 0}
 footer li{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #1f1f23}
 footer .adm{color:#555;font-size:12px}
+.misRojo{display:block;margin:0 auto;border:0;border-radius:24px;background:var(--red);color:#fff;font-weight:700;font-size:16px;padding:13px 30px}
 .ubic{display:grid;gap:14px;max-width:960px;margin:0 auto;padding:28px 16px;text-align:left}
 .ubic .caja{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:24px}
 .ubic small{color:var(--red2);font-weight:700;letter-spacing:.3em;font-size:12px}
@@ -309,12 +310,13 @@ footer .adm{color:#555;font-size:12px}
 @media(min-width:720px){.ubic{grid-template-columns:1fr 1fr}}
 </style>
 <footer>
+ <button type="button" class="misRojo" id="irMis">Mis reservas</button>
  <div class="ubic" id="ubic" hidden>
   <div class="caja"><small>UBICACIÓN</small><h2>Visítanos en la barbería</h2><p id="ubicDir"></p><div class="bts" id="ubicBts"></div></div>
   <iframe id="mapa" title="Mapa de la barbería" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
  </div>
  <div class="wrap">
-  <div class="links" id="links"><button type="button" id="irMis">Mis reservas</button><button type="button" data-cuenta="">Mi cuenta</button><button type="button" id="irCancelar">Cancelar con código</button></div>
+  <div class="links" id="links"><button type="button" data-cuenta="">Mi cuenta</button><button type="button" id="irCancelar">Cancelar con código</button></div>
   <details><summary>Horario de atención</summary><ul id="hor"></ul></details>
   <a class="adm" href="/admin">Acceso barbería</a>
  </div>
