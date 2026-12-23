@@ -5,7 +5,7 @@ self.addEventListener("push", (e) => {
   let d = {};
   try { d = e.data.json(); } catch { d = { titulo: "True Barber", cuerpo: e.data ? e.data.text() : "" }; }
   e.waitUntil(self.registration.showNotification(d.titulo || "True Barber", {
-    body: d.cuerpo || "", icon: "/logo.png", badge: "/logo.png", data: { url: d.url || "/admin" }, tag: "reserva-" + Date.now(),
+    body: d.cuerpo || "", icon: "/icono-app.png", badge: "/logo.png", data: { url: d.url || "/admin" }, tag: "reserva-" + Date.now(),
   }));
 });
 self.addEventListener("notificationclick", (e) => {
