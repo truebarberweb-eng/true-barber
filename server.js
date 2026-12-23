@@ -324,6 +324,7 @@ const ESTATICOS = {
   "/": ["index.html", "text/html; charset=utf-8", "no-cache"],
   "/admin": ["admin.html", "text/html; charset=utf-8", "no-cache"],
   "/logo.png": ["logo.png", "image/png", "public, max-age=86400"],
+  "/compartir.jpg": ["compartir.jpg", "image/jpeg", "public, max-age=86400"],
   "/icono-app.png": ["icono-app.png", "image/png", "public, max-age=86400"],
   "/robots.txt": ["robots.txt", "text/plain", "public, max-age=86400"],
   "/manifest.json": ["manifest.json", "application/manifest+json", "public, max-age=86400"],
