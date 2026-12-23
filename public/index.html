@@ -39,11 +39,13 @@ header h1 span{color:var(--red2)}
 .pasos i{flex:1;height:5px;border-radius:5px;background:#333;transition:background .2s}
 .pasos i.on{background:var(--red2)}
 header{position:relative}
+.alInicio{position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:20;height:46px;padding:0 18px;border-radius:23px;border:1px solid #ffffff33;background:var(--red);color:#fff;font-weight:700;font-size:15px;box-shadow:0 6px 18px #0009}
 .cuentaBtn{position:absolute;top:calc(12px + env(safe-area-inset-top));right:14px;height:40px;padding:0 14px;border-radius:20px;border:1px solid #ffffff33;background:#0008;color:#fff;font-weight:600;font-size:14px;max-width:46vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>
 </head>
 <body>
 
+<button class="alInicio" id="alInicio" type="button" hidden>↑ Inicio</button>
 <header>
  <button class="cuentaBtn" id="btnCuenta" type="button">Ingresar</button>
  <div class="wrap">
@@ -362,7 +364,12 @@ function ir(n){
  if(n===7)pintarMis();
  if(n===2)pintarDias();if(n===3)pintarHoras();if(n===4)pintarResumen();
  scrollTo({top:0,behavior:"smooth"});
+ verInicio();
 }
+// Botón para volver al inicio: aparece en los pasos siguientes o al bajar por la página
+function verInicio(){$("alInicio").hidden=vista===1&&$("s8").hidden&&scrollY<150}
+addEventListener("scroll",verInicio,{passive:true});
+$("alInicio").onclick=()=>ir(1);
 document.addEventListener("click",e=>{const b=e.target.closest("[data-ir]");if(b)ir(+b.dataset.ir)});
 
 function pintarServicios(){
