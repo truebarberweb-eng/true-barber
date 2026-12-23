@@ -77,7 +77,7 @@ const DEFAULT_CONFIG = {
   },
   intervalo: 30, // cada cuántos minutos se ofrece una hora
   anticipacion: 60, // minutos mínimos antes de reservar
-  horasFijas: "10:00, 11:00, 12:00, 16:00, 17:00, 18:00, 19:00, 20:00", // vacío = cada "intervalo" minutos
+  horasFijas: "10:00, 11:00, 12:00, 16:00, 17:00, 18:00, 19:00, 20:00, 21:00", // vacío = cada "intervalo" minutos
   especiales: [], // precios distintos en fechas puntuales: { fecha, servicio, precio }
   diasAdelante: 30, // hasta cuántos días adelante se puede reservar
   maxPorTelefono: 2, // reservas futuras activas por teléfono
