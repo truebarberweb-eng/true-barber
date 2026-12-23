@@ -58,6 +58,7 @@ const DEFAULT_CONFIG = {
     whatsapp: "",
     instagram: "",
     direccion: "",
+    mapa: "",
   },
   servicios: [
     { id: "corte", nombre: "Corte de pelo con cejas", precio: 10000, duracion: 30, desc: "" },
@@ -612,7 +613,7 @@ async function manejar(req, res) {
     if (m === "PUT" && ruta === "/api/admin/ajustes") {
       const b = await leerJson(req);
       const n = { ...cfg };
-      if (b.negocio) n.negocio = Object.fromEntries(["nombre", "lema", "whatsapp", "instagram", "direccion", "email"].map((k) => [k, texto(b.negocio[k], 120)]));
+      if (b.negocio) n.negocio = Object.fromEntries(["nombre", "lema", "whatsapp", "instagram", "direccion", "mapa", "email"].map((k) => [k, texto(b.negocio[k], 120)]));
       if (Array.isArray(b.servicios)) {
         n.servicios = b.servicios.slice(0, 30).map((s, i) => ({
           id: texto(s.id, 40).replace(/[^a-z0-9-]/gi, "") || "s" + i + Date.now().toString(36),

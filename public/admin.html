@@ -267,6 +267,7 @@ label{display:grid;gap:4px;font-size:13px;color:var(--mut);font-weight:500}
    <div class="g2"><label>Nombre<input id="nNombre"></label><label>Frase<input id="nLema"></label></div>
    <div class="g2"><label>WhatsApp (con 56)<input id="nWa" inputmode="tel" placeholder="56912345678"></label><label>Instagram<input id="nIg" placeholder="@truebarber"></label></div>
    <label>Dirección<input id="nDir" placeholder="Calle 123, Comuna"></label>
+   <label>Punto exacto en el mapa (coordenadas)<input id="nMapa" placeholder="-33.000000, -70.000000"></label>
    <label>Tu correo para avisos de reservas y cancelaciones<input id="nMail" type="email" inputmode="email" placeholder="truebarber@gmail.com"></label>
   </div>
  </div>
@@ -539,7 +540,7 @@ function filaSrv(s){return`<div class="srv" data-id="${esc(s.id||"")}"><label>Se
 async function ajustes(){
  try{cfg=await api("/api/admin/ajustes")}catch(e){toast(e.message);return}
  $("lnk").value=location.origin+"/";
- const n=cfg.negocio||{};$("nNombre").value=n.nombre||"";$("nLema").value=n.lema||"";$("nWa").value=n.whatsapp||"";$("nIg").value=n.instagram||"";$("nDir").value=n.direccion||"";$("nMail").value=n.email||"";
+ const n=cfg.negocio||{};$("nNombre").value=n.nombre||"";$("nLema").value=n.lema||"";$("nWa").value=n.whatsapp||"";$("nIg").value=n.instagram||"";$("nDir").value=n.direccion||"";$("nMapa").value=n.mapa||"";$("nMail").value=n.email||"";
  $("srvs").innerHTML=cfg.servicios.map(filaSrv).join("");
  $("hor").innerHTML=[1,2,3,4,5,6,0].map(d=>{const h=cfg.horario[d];return`<div class="hdia" data-d="${d}"><label class="chk"><input type="checkbox" class="hA" ${h?"checked":""}> ${DIAS[d]}</label><label>Abre<input type="time" class="hO" step="900" value="${h?.abre||"10:00"}"></label><label>Cierra<input type="time" class="hC" step="900" value="${h?.cierra||"20:00"}"></label><label>Almuerzo<input class="hL" placeholder="14:00-15:00" value="${esc(h?.almuerzo||"")}"></label></div>`}).join("");
  $("rInt").value=cfg.intervalo;$("rAnt").value=cfg.anticipacion;$("rDias").value=cfg.diasAdelante;$("rMax").value=cfg.maxPorTelefono;
@@ -551,7 +552,7 @@ $("guardar").onclick=async()=>{
  $("aErr").textContent="";
  const servicios=[...document.querySelectorAll(".srv")].map(r=>({id:r.dataset.id||r.querySelector(".sN").value.toLowerCase().normalize("NFD").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,""),nombre:r.querySelector(".sN").value,precio:r.querySelector(".sP").value,duracion:r.querySelector(".sD").value,desc:r.querySelector(".sDe").value})).filter(s=>s.nombre.trim());
  const horario={};document.querySelectorAll(".hdia").forEach(r=>{horario[r.dataset.d]=r.querySelector(".hA").checked?{abre:r.querySelector(".hO").value,cierra:r.querySelector(".hC").value,almuerzo:r.querySelector(".hL").value}:null});
- const b={negocio:{nombre:$("nNombre").value,lema:$("nLema").value,whatsapp:$("nWa").value.replace(/\D/g,""),instagram:$("nIg").value,direccion:$("nDir").value,email:$("nMail").value.trim()},servicios,horario,intervalo:$("rInt").value,anticipacion:$("rAnt").value,diasAdelante:$("rDias").value,maxPorTelefono:$("rMax").value};
+ const b={negocio:{nombre:$("nNombre").value,lema:$("nLema").value,whatsapp:$("nWa").value.replace(/\D/g,""),instagram:$("nIg").value,direccion:$("nDir").value,mapa:$("nMapa").value.trim(),email:$("nMail").value.trim()},servicios,horario,intervalo:$("rInt").value,anticipacion:$("rAnt").value,diasAdelante:$("rDias").value,maxPorTelefono:$("rMax").value};
  try{cfg=await api("/api/admin/ajustes",{method:"PUT",body:JSON.stringify(b)});ajustes();toast("Cambios guardados ✓")}catch(err){$("aErr").textContent=err.message}
 };
 

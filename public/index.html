@@ -494,9 +494,10 @@ function pintarNegocio(){
  const wa=(n.whatsapp||"").replace(/\D/g,""),ig=(n.instagram||"").replace(/^@/,"").replace(/[^\w.]/g,"");
  const lk=(c,href,t)=>`<a class="${c}" href="${href}" target="_blank" rel="noopener">${t}</a>`;
  const redes=(wa?lk("ws","https://wa.me/"+wa,"WhatsApp"):"")+(ig?lk("ig","https://instagram.com/"+ig,"Instagram"):"");
- if(n.direccion){const d=encodeURIComponent(n.direccion);
-  $("ubic").hidden=false;$("ubicDir").textContent=n.direccion;
-  $("ubicBts").innerHTML=lk("gm","https://www.google.com/maps/search/?api=1&query="+d,"Google Maps")+lk("wz","https://waze.com/ul?q="+d+"&navigate=yes","Waze")+redes;
+ const c=/(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/.exec(n.mapa||""),punto=c?c[1]+","+c[2]:n.direccion;
+ if(punto){const d=encodeURIComponent(punto);
+  $("ubic").hidden=false;$("ubicDir").textContent=n.direccion||"";
+  $("ubicBts").innerHTML=lk("gm","https://www.google.com/maps/search/?api=1&query="+d,"Google Maps")+lk("wz","https://waze.com/ul?"+(c?"ll=":"q=")+d+"&navigate=yes","Waze")+redes;
   $("mapa").src="https://maps.google.com/maps?q="+d+"&z=16&output=embed";
  }else $("links").insertAdjacentHTML("beforeend",redes);
  $("hor").innerHTML=[1,2,3,4,5,6,0].map(d=>{const h=info.horario[d];return`<li>${DIAS[d]}<span>${h?esc(h.abre+" – "+h.cierra):"Cerrado"}</span></li>`}).join("");
