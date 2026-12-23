@@ -87,10 +87,15 @@ let cacheConfig = null;
 async function getConfig() {
   if (cacheConfig) return cacheConfig;
   const r = await q(`SELECT valor FROM ajustes WHERE clave = $1`, ["config"]);
-  cacheConfig = r.length ? { ...DEFAULT_CONFIG, ...JSON.parse(r[0].valor) } : DEFAULT_CONFIG;
+  cacheConfig = conHoraFija(r.length ? { ...DEFAULT_CONFIG, ...JSON.parse(r[0].valor) } : DEFAULT_CONFIG);
   return cacheConfig;
 }
+// Ondulación y visos parten a las 10:00, salvo que en el panel se les ponga otra hora
+function conHoraFija(c) {
+  return { ...c, servicios: c.servicios.map((s) => (!s.solo && /ondula|visos/i.test(s.nombre) ? { ...s, solo: "10:00" } : s)) };
+}
 async function guardarConfig(c) {
+  c = conHoraFija(c);
   await q(`INSERT INTO ajustes (clave, valor) VALUES ($1, $2) ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor`, ["config", JSON.stringify(c)]);
   cacheConfig = c;
 }
@@ -701,7 +706,7 @@ async function manejar(req, res) {
       for (const [k, lo, hi] of [["intervalo", 5, 120], ["anticipacion", 0, 1440], ["diasAdelante", 1, 120], ["maxPorTelefono", 1, 10]])
         if (b[k] !== undefined) n[k] = Math.max(lo, Math.min(hi, Math.round(+b[k] || lo)));
       await guardarConfig(n);
-      return enviar(res, 200, n);
+      return enviar(res, 200, await getConfig());
     }
     return error(res, 404, "No encontrado");
   }
