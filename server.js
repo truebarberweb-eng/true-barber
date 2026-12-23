@@ -92,7 +92,11 @@ async function getConfig() {
 }
 // Ondulación y visos parten a las 10:00, salvo que en el panel se les ponga otra hora
 function conHoraFija(c) {
-  return { ...c, servicios: c.servicios.map((s) => (!s.solo && /ondula|visos/i.test(s.nombre) ? { ...s, solo: "10:00" } : s)) };
+  return { ...c, servicios: c.servicios.map((s) => {
+    const x = !s.solo && /ondula|visos/i.test(s.nombre) ? { ...s, solo: "10:00" } : s;
+    // Ondulación parte "Desde $50.000" mientras no se guarde otra cosa en el panel
+    return x.desde === undefined && /ondula/i.test(x.nombre) ? { ...x, desde: true, precio: 50000 } : x;
+  }) };
 }
 async function guardarConfig(c) {
   c = conHoraFija(c);
@@ -294,7 +298,7 @@ function plantilla(titulo, cuerpo, negocio, boton = "Ver o cancelar mis reservas
 function tablaReserva(r) {
   const f = (a, b) => `<tr><td style="padding:8px 0;color:#666">${a}</td><td style="padding:8px 0;text-align:right;font-weight:bold">${b}</td></tr>`;
   return `<table style="width:100%;border-collapse:collapse;font-size:16px;border-top:1px solid #eee;border-bottom:1px solid #eee">
-${f("Servicio", escH(r.servicio))}${f("Día", escH(fechaLarga(r.fecha)))}${f("Hora", escH(r.hora))}${f("Total", "$" + Number(r.precio).toLocaleString("es-CL"))}${f("Código", escH(r.id))}</table>`;
+${f("Servicio", escH(r.servicio))}${f("Día", escH(fechaLarga(r.fecha)))}${f("Hora", escH(r.hora))}${f("Total", (cacheConfig?.servicios.some((s) => s.desde && s.nombre === r.servicio) ? "Desde " : "") + "$" + Number(r.precio).toLocaleString("es-CL"))}${f("Código", escH(r.id))}</table>`;
 }
 async function enviarCorreo(para, asunto, html) {
   if (!esEmail(para)) return;
@@ -697,7 +701,7 @@ async function manejar(req, res) {
         n.servicios = b.servicios.slice(0, 30).map((s, i) => ({
           id: texto(s.id, 40).replace(/[^a-z0-9-]/gi, "") || "s" + i + Date.now().toString(36),
           nombre: texto(s.nombre, 60) || "Servicio", precio: Math.max(0, Math.round(+s.precio || 0)),
-          duracion: Math.max(5, Math.min(480, Math.round(+s.duracion || 30))), desc: texto(s.desc, 160), solo: esHora(s.solo) ? s.solo : "",
+          duracion: Math.max(5, Math.min(480, Math.round(+s.duracion || 30))), desc: texto(s.desc, 160), solo: esHora(s.solo) ? s.solo : "", desde: s.desde === undefined ? undefined : !!s.desde,
         }));
       }
       if (b.horasFijas !== undefined) n.horasFijas = listaHoras(texto(b.horasFijas, 400)).join(", ");
