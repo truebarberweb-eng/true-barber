@@ -1,0 +1,644 @@
+// True Barber — reservas online + panel del anfitrión
+// Sin frameworks: Node http + Postgres (DATABASE_URL). Sin DATABASE_URL usa SQLite local para pruebas.
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+
+const PORT = process.env.PORT || 3000;
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "1234";
+const SECRET = process.env.SESSION_SECRET || crypto.createHash("sha256").update("tb:" + ADMIN_PASSWORD).digest("hex");
+const TZ = "America/Santiago";
+const ACTIVOS = ["pendiente", "llego", "atendido"]; // estados que ocupan la hora
+
+// ---------- Base de datos ----------
+let q;
+async function initDb() {
+  if (process.env.DATABASE_URL) {
+    const { Pool } = require("pg");
+    const url = process.env.DATABASE_URL;
+    const local = /localhost|127\.0\.0\.1|@dpg-[^.]+\//.test(url); // URL interna de Render no usa SSL
+    const pool = new Pool({ connectionString: url, ssl: local ? false : { rejectUnauthorized: false }, max: 5 });
+    q = async (sql, p = []) => (await pool.query(sql, p)).rows;
+  } else {
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(process.env.SQLITE_FILE || ":memory:");
+    q = async (sql, p = []) => {
+      const st = db.prepare(sql.replace(/\$\d+/g, "?"));
+      if (/^\s*select/i.test(sql) || /returning/i.test(sql)) return st.all(...p);
+      st.run(...p);
+      return [];
+    };
+    console.log("Usando SQLite local (sin DATABASE_URL)");
+  }
+  await q(`CREATE TABLE IF NOT EXISTS ajustes (clave TEXT PRIMARY KEY, valor TEXT NOT NULL)`);
+  await q(`CREATE TABLE IF NOT EXISTS reservas (
+    id TEXT PRIMARY KEY, fecha TEXT NOT NULL, hora TEXT NOT NULL, duracion INTEGER NOT NULL,
+    servicio TEXT NOT NULL, precio INTEGER NOT NULL, nombre TEXT NOT NULL, telefono TEXT NOT NULL,
+    estado TEXT NOT NULL DEFAULT 'pendiente', nota TEXT NOT NULL DEFAULT '', origen TEXT NOT NULL DEFAULT 'web',
+    creado BIGINT NOT NULL)`);
+  await q(`CREATE INDEX IF NOT EXISTS reservas_fecha ON reservas (fecha)`);
+  await q(`CREATE TABLE IF NOT EXISTS clientes (
+    id TEXT PRIMARY KEY, nombre TEXT NOT NULL, email TEXT NOT NULL UNIQUE, telefono TEXT NOT NULL,
+    hash TEXT NOT NULL, reset_codigo TEXT, reset_exp BIGINT, creado BIGINT NOT NULL)`);
+  for (const col of ["email TEXT NOT NULL DEFAULT ''", "cliente_id TEXT"]) {
+    try { await q(`ALTER TABLE reservas ADD COLUMN ${col}`); } catch { /* ya existe */ }
+  }
+  await q(`CREATE TABLE IF NOT EXISTS avisos (endpoint TEXT PRIMARY KEY, datos TEXT NOT NULL, creado BIGINT NOT NULL)`);
+  await q(`CREATE TABLE IF NOT EXISTS bloqueos (
+    id TEXT PRIMARY KEY, fecha TEXT NOT NULL, desde TEXT, hasta TEXT, motivo TEXT NOT NULL DEFAULT '')`);
+  const r = await q(`SELECT valor FROM ajustes WHERE clave = $1`, ["config"]);
+  if (!r.length) await guardarConfig(DEFAULT_CONFIG);
+}
+
+const DEFAULT_CONFIG = {
+  negocio: {
+    nombre: "True Barber",
+    lema: "Crafted with pride · Est. 2021",
+    whatsapp: "",
+    instagram: "",
+    direccion: "",
+  },
+  servicios: [
+    { id: "corte", nombre: "Corte de pelo con cejas", precio: 10000, duracion: 30, desc: "" },
+    { id: "corte-barba", nombre: "Corte + barba y cejas", precio: 15000, duracion: 60, desc: "" },
+  ],
+  // 0 = domingo ... 6 = sábado. null = cerrado
+  horario: {
+    0: null,
+    1: { abre: "10:00", cierra: "20:00", almuerzo: "14:00-15:00" },
+    2: { abre: "10:00", cierra: "20:00", almuerzo: "14:00-15:00" },
+    3: { abre: "10:00", cierra: "20:00", almuerzo: "14:00-15:00" },
+    4: { abre: "10:00", cierra: "20:00", almuerzo: "14:00-15:00" },
+    5: { abre: "10:00", cierra: "20:00", almuerzo: "14:00-15:00" },
+    6: { abre: "10:00", cierra: "18:00", almuerzo: "" },
+  },
+  intervalo: 30, // cada cuántos minutos se ofrece una hora
+  anticipacion: 60, // minutos mínimos antes de reservar
+  diasAdelante: 30, // hasta cuántos días adelante se puede reservar
+  maxPorTelefono: 2, // reservas futuras activas por teléfono
+};
+
+let cacheConfig = null;
+async function getConfig() {
+  if (cacheConfig) return cacheConfig;
+  const r = await q(`SELECT valor FROM ajustes WHERE clave = $1`, ["config"]);
+  cacheConfig = r.length ? { ...DEFAULT_CONFIG, ...JSON.parse(r[0].valor) } : DEFAULT_CONFIG;
+  return cacheConfig;
+}
+async function guardarConfig(c) {
+  await q(`INSERT INTO ajustes (clave, valor) VALUES ($1, $2) ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor`, ["config", JSON.stringify(c)]);
+  cacheConfig = c;
+}
+
+// ---------- Fechas (hora de Chile) ----------
+const toMin = (h) => { const [a, b] = String(h).split(":").map(Number); return a * 60 + b; };
+const toHora = (m) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+function ahoraCL() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date()).map((x) => [x.type, x.value]));
+  return { fecha: `${p.year}-${p.month}-${p.day}`, min: +p.hour * 60 + +p.minute };
+}
+const diaSemana = (f) => { const [y, m, d] = f.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d)).getUTCDay(); };
+const sumarDias = (f, n) => { const [y, m, d] = f.split("-").map(Number); const x = new Date(Date.UTC(y, m - 1, d + n)); return x.toISOString().slice(0, 10); };
+const esFecha = (f) => /^\d{4}-\d{2}-\d{2}$/.test(f || "");
+const esHora = (h) => /^\d{2}:\d{2}$/.test(h || "");
+
+function rango(s) { // "14:00-15:00" -> [840,900]
+  const m = /^(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})$/.exec(s || "");
+  return m ? [toMin(m[1]), toMin(m[2])] : null;
+}
+
+// Todas las horas del día con su estado: [{ hora, libre }] (null si cierra ese día)
+async function horasDelDia(fecha, duracion, { admin = false, excluir = null } = {}) {
+  const cfg = await getConfig();
+  const hoy = ahoraCL();
+  if (!admin && (fecha < hoy.fecha || fecha > sumarDias(hoy.fecha, cfg.diasAdelante))) return null;
+  const h = cfg.horario[diaSemana(fecha)];
+  if (!h) return null;
+  const alm = rango(h.almuerzo);
+  const ocupado = [];
+  const res = await q(`SELECT id, hora, duracion, estado FROM reservas WHERE fecha = $1`, [fecha]);
+  for (const r of res) if (ACTIVOS.includes(r.estado) && r.id !== excluir) ocupado.push([toMin(r.hora), toMin(r.hora) + Number(r.duracion)]);
+  const bl = await q(`SELECT desde, hasta FROM bloqueos WHERE fecha = $1`, [fecha]);
+  for (const b of bl) {
+    if (!b.desde || !b.hasta) return null; // día completo bloqueado = cerrado
+    ocupado.push([toMin(b.desde), toMin(b.hasta)]);
+  }
+  const out = [];
+  const ini = toMin(h.abre), fin = toMin(h.cierra), paso = Math.max(5, +cfg.intervalo || 30);
+  for (let t = ini; t + duracion <= fin; t += paso) {
+    if (!admin && fecha === hoy.fecha && t < hoy.min + (+cfg.anticipacion || 0)) continue; // ya pasó
+    if (alm && t < alm[1] && t + duracion > alm[0]) continue; // almuerzo: no se muestra
+    out.push({ hora: toHora(t), libre: !ocupado.some(([a, b]) => t < b && t + duracion > a) });
+  }
+  return out;
+}
+async function horasLibres(fecha, duracion, opts) {
+  return ((await horasDelDia(fecha, duracion, opts)) || []).filter((x) => x.libre).map((x) => x.hora);
+}
+
+// ---------- Utilidades HTTP ----------
+const codigo = () => { const A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; let s = ""; const b = crypto.randomBytes(6); for (const x of b) s += A[x % A.length]; return s; };
+const limpiarTel = (t) => String(t || "").replace(/[^\d+]/g, "");
+const digitos = (t) => String(t || "").replace(/\D/g, "");
+const texto = (s, n) => String(s ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, n);
+
+function enviar(res, code, data, headers = {}) {
+  const body = typeof data === "string" || Buffer.isBuffer(data) ? data : JSON.stringify(data);
+  res.writeHead(code, {
+    "Content-Type": typeof data === "object" && !Buffer.isBuffer(data) ? "application/json; charset=utf-8" : "text/plain; charset=utf-8",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    ...headers,
+  });
+  res.end(body);
+}
+const error = (res, code, msg) => enviar(res, code, { error: msg });
+
+function leerJson(req) {
+  return new Promise((ok, mal) => {
+    let s = "";
+    req.on("data", (c) => { s += c; if (s.length > 20000) { mal(new Error("muy grande")); req.destroy(); } });
+    req.on("end", () => { try { ok(s ? JSON.parse(s) : {}); } catch (e) { mal(e); } });
+    req.on("error", mal);
+  });
+}
+
+// Una reserva a la vez, para que nunca se tome dos veces la misma hora
+let cola = Promise.resolve();
+const enFila = (fn) => { const p = cola.then(fn, fn); cola = p.catch(() => {}); return p; };
+
+// Límite simple por IP
+const intentos = new Map();
+function limitar(ip, clave, max, ventanaMs) {
+  const k = clave + ip, now = Date.now();
+  const arr = (intentos.get(k) || []).filter((t) => now - t < ventanaMs);
+  arr.push(now); intentos.set(k, arr);
+  return arr.length > max;
+}
+setInterval(() => intentos.clear(), 60 * 60 * 1000).unref();
+
+// ---------- Sesión del anfitrión ----------
+const firmar = (s) => crypto.createHmac("sha256", SECRET).update(s).digest("base64url");
+function crearToken(datos = { r: "a" }, dias = 30) {
+  const p = Buffer.from(JSON.stringify({ ...datos, exp: Date.now() + dias * 864e5 })).toString("base64url");
+  return p + "." + firmar(p);
+}
+function leerToken(req) {
+  const t = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+  const [p, f] = t.split(".");
+  if (!p || !f) return null;
+  const a = Buffer.from(firmar(p)), b = Buffer.from(f);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try { const d = JSON.parse(Buffer.from(p, "base64url").toString()); return d.exp > Date.now() ? d : null; } catch { return null; }
+}
+const tokenValido = (req) => leerToken(req)?.r === "a"; // solo el anfitrión
+async function clienteDe(req) {
+  const d = leerToken(req);
+  if (d?.r !== "c") return null;
+  return (await q(`SELECT id, nombre, email, telefono FROM clientes WHERE id = $1`, [d.id]))[0] || null;
+}
+// Contraseñas de clientes: scrypt con sal
+function hashPass(clave, sal = crypto.randomBytes(16).toString("hex")) {
+  return sal + ":" + crypto.scryptSync(String(clave), sal, 32).toString("hex");
+}
+function passOk(clave, guardado) {
+  const [sal, h] = String(guardado).split(":");
+  if (!sal || !h) return false;
+  const a = Buffer.from(hashPass(clave, sal).split(":")[1], "hex"), b = Buffer.from(h, "hex");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+const esEmail = (e) => /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/.test(e || "");
+const limpiarEmail = (e) => String(e || "").trim().toLowerCase().slice(0, 120);
+
+// ---------- Correos ----------
+// Usa SMTP (Gmail con contraseña de aplicación, Brevo, etc.). Sin SMTP_USER solo los muestra en el registro.
+let transporte = null;
+function correo() {
+  if (transporte !== null) return transporte;
+  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) return (transporte = false);
+  try {
+    const nodemailer = require("nodemailer");
+    transporte = nodemailer.createTransport({
+      host: process.env.SMTP_HOST || "smtp.gmail.com",
+      port: +(process.env.SMTP_PORT || 465),
+      secure: +(process.env.SMTP_PORT || 465) === 465,
+      auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+    });
+  } catch (e) { console.error("nodemailer no disponible", e.message); transporte = false; }
+  return transporte;
+}
+const escH = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const BASE_URL = () => (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || "").replace(/\/$/, "");
+function fechaLarga(f) {
+  const [y, m, d] = f.split("-").map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString("es-CL", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+function plantilla(titulo, cuerpo, negocio) {
+  const base = BASE_URL();
+  return `<!DOCTYPE html><html><body style="margin:0;background:#f2efea;font-family:Arial,Helvetica,sans-serif;color:#141414">
+<div style="max-width:520px;margin:0 auto;padding:24px 16px">
+ <div style="background:#0b0b0c;border-radius:18px 18px 0 0;padding:22px;text-align:center">
+  ${base ? `<img src="${base}/logo.png" width="90" height="90" alt="" style="border-radius:50%;border:3px solid #d42a2a">` : ""}
+  <div style="color:#fff;font-size:24px;font-weight:bold;margin-top:10px">${escH(negocio.nombre || "True Barber")}</div>
+ </div>
+ <div style="background:#fff;border-radius:0 0 18px 18px;padding:24px">
+  <h1 style="font-size:22px;margin:0 0 14px">${titulo}</h1>
+  ${cuerpo}
+  ${negocio.direccion ? `<p style="color:#555;font-size:14px;margin:18px 0 0">📍 ${escH(negocio.direccion)}</p>` : ""}
+  ${base ? `<p style="margin:22px 0 0"><a href="${base}/" style="display:inline-block;background:#d42a2a;color:#fff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:12px">Ver o cancelar mis reservas</a></p>` : ""}
+ </div>
+ <p style="text-align:center;color:#888;font-size:12px">Este correo se envió automáticamente al reservar.</p>
+</div></body></html>`;
+}
+function tablaReserva(r) {
+  const f = (a, b) => `<tr><td style="padding:8px 0;color:#666">${a}</td><td style="padding:8px 0;text-align:right;font-weight:bold">${b}</td></tr>`;
+  return `<table style="width:100%;border-collapse:collapse;font-size:16px;border-top:1px solid #eee;border-bottom:1px solid #eee">
+${f("Servicio", escH(r.servicio))}${f("Día", escH(fechaLarga(r.fecha)))}${f("Hora", escH(r.hora))}${f("Total", "$" + Number(r.precio).toLocaleString("es-CL"))}${f("Código", escH(r.id))}</table>`;
+}
+async function enviarCorreo(para, asunto, html) {
+  if (!esEmail(para)) return;
+  const t = correo();
+  if (!t) { console.log(`[correo no configurado] Para: ${para} · ${asunto.replace(/\d{6}/g, "******")}`); return; }
+  try {
+    await t.sendMail({ from: `"${(await getConfig()).negocio.nombre || "True Barber"}" <${process.env.SMTP_FROM || process.env.SMTP_USER}>`, to: para, subject: asunto, html });
+  } catch (e) { console.error("No se pudo enviar correo a", para, e.message); }
+}
+// ---------- Notificaciones al celular del anfitrión (Web Push) ----------
+let webpush = null, clavesPush = null;
+async function prepararPush() {
+  try { webpush = require("web-push"); } catch { console.log("web-push no instalado: sin notificaciones"); return; }
+  let r = await q(`SELECT valor FROM ajustes WHERE clave = $1`, ["vapid"]);
+  if (r.length) clavesPush = JSON.parse(r[0].valor);
+  else {
+    clavesPush = webpush.generateVAPIDKeys();
+    await q(`INSERT INTO ajustes (clave, valor) VALUES ($1, $2) ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor`, ["vapid", JSON.stringify(clavesPush)]);
+  }
+  webpush.setVapidDetails("mailto:" + (process.env.SMTP_USER || "avisos@truebarber.cl"), clavesPush.publicKey, clavesPush.privateKey);
+}
+async function avisarAnfitrion(titulo, cuerpo) {
+  if (!webpush || !clavesPush) return;
+  const subs = await q(`SELECT endpoint, datos FROM avisos`);
+  for (const s of subs) {
+    webpush.sendNotification(JSON.parse(s.datos), JSON.stringify({ titulo, cuerpo, url: "/admin" }), { TTL: 3600 })
+      .catch((e) => { if (e.statusCode === 404 || e.statusCode === 410) q(`DELETE FROM avisos WHERE endpoint = $1`, [s.endpoint]); });
+  }
+}
+
+async function correosReserva(r, tipo) {
+  const corto = `${fechaLarga(r.fecha)} · ${r.hora}`;
+  if (tipo === "nueva") avisarAnfitrion(`Nueva reserva: ${r.nombre}`, `${r.servicio} · ${corto}`);
+  if (tipo === "cancelada") avisarAnfitrion(`Canceló: ${r.nombre}`, `${r.servicio} · ${corto}`);
+  const cfg = await getConfig(), n = cfg.negocio;
+  if (tipo === "nueva") {
+    enviarCorreo(r.email, `Hora reservada: ${fechaLarga(r.fecha)} a las ${r.hora}`,
+      plantilla(`¡Te esperamos, ${escH(r.nombre.split(" ")[0])}!`, `<p style="margin:0 0 14px">Tu hora quedó reservada:</p>${tablaReserva(r)}<p style="color:#555;font-size:14px">Si no puedes venir, cancela desde la página con tu código para liberar la hora.</p>`, n));
+    if (n.email) enviarCorreo(n.email, `Nueva reserva: ${r.nombre} · ${fechaLarga(r.fecha)} ${r.hora}`,
+      plantilla("Nueva reserva", `${tablaReserva(r)}<p>Cliente: <b>${escH(r.nombre)}</b><br>Teléfono: ${escH(r.telefono)}<br>Correo: ${escH(r.email)}</p>`, n));
+  } else if (tipo === "cancelada") {
+    enviarCorreo(r.email, `Reserva cancelada: ${fechaLarga(r.fecha)} ${r.hora}`, plantilla("Tu reserva fue cancelada", `${tablaReserva(r)}<p>Puedes reservar otra hora cuando quieras.</p>`, n));
+    if (n.email) enviarCorreo(n.email, `Cancelación: ${r.nombre} · ${fechaLarga(r.fecha)} ${r.hora}`, plantilla("Un cliente canceló", `${tablaReserva(r)}<p>${escH(r.nombre)} · ${escH(r.telefono)}</p>`, n));
+  }
+}
+const hashClave = (c) => crypto.createHash("sha256").update("tb-clave:" + String(c || "")).digest();
+async function claveOk(c) {
+  const r = await q(`SELECT valor FROM ajustes WHERE clave = $1`, ["clave"]);
+  const guardada = r.length ? Buffer.from(r[0].valor, "hex") : hashClave(ADMIN_PASSWORD);
+  return crypto.timingSafeEqual(hashClave(c), guardada);
+}
+
+const fila = (r) => ({ ...r, duracion: Number(r.duracion), precio: Number(r.precio), creado: Number(r.creado) });
+
+// ---------- Rutas ----------
+const ESTATICOS = {
+  "/": ["index.html", "text/html; charset=utf-8", "no-cache"],
+  "/admin": ["admin.html", "text/html; charset=utf-8", "no-cache"],
+  "/logo.png": ["logo.png", "image/png", "public, max-age=86400"],
+  "/robots.txt": ["robots.txt", "text/plain", "public, max-age=86400"],
+  "/manifest.json": ["manifest.json", "application/manifest+json", "public, max-age=86400"],
+  "/sw.js": ["sw.js", "text/javascript; charset=utf-8", "no-cache"],
+};
+
+async function manejar(req, res) {
+  const url = new URL(req.url, "http://x");
+  const ruta = url.pathname.replace(/\/+$/, "") || "/";
+  const ip = (req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
+  const m = req.method;
+
+  if (m === "GET" && ESTATICOS[ruta]) {
+    const [f, tipo, cache] = ESTATICOS[ruta];
+    return fs.readFile(path.join(__dirname, "public", f), (e, d) => e ? error(res, 404, "No encontrado") : enviar(res, 200, d, { "Content-Type": tipo, "Cache-Control": cache }));
+  }
+  if (ruta === "/salud") return enviar(res, 200, { ok: true });
+
+  // ----- Público -----
+  if (m === "GET" && ruta === "/api/info") {
+    const cfg = await getConfig();
+    const hoy = ahoraCL();
+    const dias = [];
+    const bl = await q(`SELECT fecha FROM bloqueos WHERE desde IS NULL AND fecha >= $1`, [hoy.fecha]);
+    const cerrados = new Set(bl.map((b) => b.fecha));
+    for (let i = 0; i <= cfg.diasAdelante; i++) {
+      const f = sumarDias(hoy.fecha, i);
+      dias.push({ fecha: f, abierto: !!cfg.horario[diaSemana(f)] && !cerrados.has(f) });
+    }
+    const { email: _privado, ...negocioPublico } = cfg.negocio;
+    return enviar(res, 200, { negocio: negocioPublico, servicios: cfg.servicios, horario: cfg.horario, hoy: hoy.fecha, dias });
+  }
+
+  if (m === "GET" && ruta === "/api/horas") {
+    const cfg = await getConfig();
+    const fecha = url.searchParams.get("fecha");
+    const s = cfg.servicios.find((x) => x.id === url.searchParams.get("servicio"));
+    if (!esFecha(fecha) || !s) return error(res, 400, "Datos inválidos");
+    const todas = (await horasDelDia(fecha, +s.duracion)) || [];
+    return enviar(res, 200, { horas: todas.filter((x) => x.libre).map((x) => x.hora), todas });
+  }
+
+  if (m === "GET" && ruta === "/api/dias") {
+    const cfg = await getConfig();
+    const s = cfg.servicios.find((x) => x.id === url.searchParams.get("servicio"));
+    if (!s) return error(res, 400, "Datos inválidos");
+    const hoy = ahoraCL().fecha, dias = [];
+    for (let i = 0; i <= cfg.diasAdelante; i++) {
+      const f = sumarDias(hoy, i);
+      const t = await horasDelDia(f, +s.duracion);
+      dias.push({ fecha: f, estado: !t || !t.length ? "cerrado" : t.some((x) => x.libre) ? "libre" : "lleno" });
+    }
+    return enviar(res, 200, { hoy, dias });
+  }
+
+  if (m === "POST" && ruta === "/api/reservar") {
+    if (limitar(ip, "res", 8, 15 * 60e3)) return error(res, 429, "Demasiados intentos. Espera unos minutos.");
+    const b = await leerJson(req);
+    if (b.web) return enviar(res, 200, { ok: true, reserva: { id: "OK" } }); // trampa para bots
+    const cfg = await getConfig();
+    const s = cfg.servicios.find((x) => x.id === b.servicio);
+    const cli = await clienteDe(req);
+    const nombre = cli ? cli.nombre : texto(b.nombre, 60), tel = cli ? cli.telefono : limpiarTel(b.telefono).slice(0, 16);
+    const email = cli ? cli.email : limpiarEmail(b.email);
+    if (!s) return error(res, 400, "Elige un servicio.");
+    if (!esFecha(b.fecha) || !esHora(b.hora)) return error(res, 400, "Elige día y hora.");
+    if (nombre.length < 2) return error(res, 400, "Escribe tu nombre.");
+    if (digitos(tel).length < 8) return error(res, 400, "Escribe un teléfono válido.");
+    if (!esEmail(email)) return error(res, 400, "Escribe un correo válido para enviarte la confirmación.");
+    return enFila(async () => {
+      const libres = await horasLibres(b.fecha, +s.duracion);
+      if (!libres.includes(b.hora)) return error(res, 409, "Esa hora se acaba de ocupar. Elige otra.");
+      const hoy = ahoraCL().fecha;
+      const fin9 = digitos(tel).slice(-9);
+      const prev = await q(`SELECT telefono, estado FROM reservas WHERE fecha >= $1`, [hoy]);
+      const activas = prev.filter((r) => r.estado === "pendiente" && digitos(r.telefono).slice(-9) === fin9).length;
+      if (activas >= (+cfg.maxPorTelefono || 2)) return error(res, 409, "Ya tienes reservas pendientes con este teléfono. Escríbenos para cambiarlas.");
+      const r = { id: codigo(), fecha: b.fecha, hora: b.hora, duracion: +s.duracion, servicio: s.nombre, precio: +s.precio, nombre, telefono: tel, email, cliente_id: cli ? cli.id : null, estado: "pendiente", nota: "", origen: "web", creado: Date.now() };
+      await q(`INSERT INTO reservas (id, fecha, hora, duracion, servicio, precio, nombre, telefono, email, cliente_id, estado, nota, origen, creado) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+        [r.id, r.fecha, r.hora, r.duracion, r.servicio, r.precio, r.nombre, r.telefono, r.email, r.cliente_id, r.estado, r.nota, r.origen, r.creado]);
+      correosReserva(r, "nueva");
+      return enviar(res, 201, { ok: true, reserva: r });
+    });
+  }
+
+  if (m === "POST" && ruta === "/api/cancelar") {
+    if (limitar(ip, "can", 10, 15 * 60e3)) return error(res, 429, "Demasiados intentos. Espera unos minutos.");
+    const b = await leerJson(req);
+    const id = texto(b.codigo, 12).toUpperCase();
+    const r = (await q(`SELECT * FROM reservas WHERE id = $1`, [id]))[0];
+    const cli = await clienteDe(req);
+    const esDueno = r && ((cli && (r.cliente_id === cli.id || r.email === cli.email)) || (digitos(b.telefono).length >= 8 && digitos(r.telefono).slice(-8) === digitos(b.telefono).slice(-8)));
+    if (!esDueno) return error(res, 404, "No encontramos una reserva con ese código y teléfono.");
+    if (r.estado !== "pendiente") return error(res, 409, "Esta reserva ya no se puede cancelar.");
+    await q(`UPDATE reservas SET estado = $1 WHERE id = $2`, ["cancelada", id]);
+    const can = fila({ ...r, estado: "cancelada" });
+    correosReserva(can, "cancelada");
+    return enviar(res, 200, { ok: true, reserva: can });
+  }
+
+  if (m === "POST" && ruta === "/api/mis-reservas") {
+    if (limitar(ip, "mis", 60, 15 * 60e3)) return error(res, 429, "Demasiados intentos. Espera unos minutos.");
+    const b = await leerJson(req);
+    const items = Array.isArray(b.items) ? b.items.slice(0, 20) : [];
+    const out = [];
+    for (const it of items) {
+      const r = (await q(`SELECT * FROM reservas WHERE id = $1`, [texto(it.codigo, 12).toUpperCase()]))[0];
+      if (r && digitos(r.telefono).slice(-8) === digitos(it.telefono).slice(-8)) out.push(fila(r));
+    }
+    out.sort((a, z) => (a.fecha + a.hora).localeCompare(z.fecha + z.hora));
+    return enviar(res, 200, { reservas: out, hoy: ahoraCL().fecha });
+  }
+
+  // ----- Cuentas de clientes -----
+  if (m === "POST" && ruta === "/api/cuenta/registro") {
+    if (limitar(ip, "reg", 10, 60 * 60e3)) return error(res, 429, "Demasiados intentos. Espera unos minutos.");
+    const b = await leerJson(req);
+    const nombre = texto(b.nombre, 60), email = limpiarEmail(b.email), tel = limpiarTel(b.telefono).slice(0, 16);
+    if (nombre.length < 2) return error(res, 400, "Escribe tu nombre.");
+    if (!esEmail(email)) return error(res, 400, "Escribe un correo válido.");
+    if (digitos(tel).length < 8) return error(res, 400, "Escribe tu celular.");
+    if (String(b.clave || "").length < 6) return error(res, 400, "La contraseña debe tener al menos 6 caracteres.");
+    if ((await q(`SELECT id FROM clientes WHERE email = $1`, [email])).length) return error(res, 409, "Ya existe una cuenta con ese correo. Ingresa con tu contraseña.");
+    const c = { id: codigo() + codigo(), nombre, email, telefono: tel };
+    await q(`INSERT INTO clientes (id, nombre, email, telefono, hash, creado) VALUES ($1,$2,$3,$4,$5,$6)`, [c.id, nombre, email, tel, hashPass(b.clave), Date.now()]);
+    const n = (await getConfig()).negocio;
+    enviarCorreo(email, `Bienvenido a ${n.nombre || "True Barber"}`, plantilla(`¡Hola, ${escH(nombre.split(" ")[0])}!`, `<p>Tu cuenta quedó creada. Ahora puedes reservar en segundos y ver tus horas en un solo lugar.</p>`, n));
+    return enviar(res, 201, { token: crearToken({ r: "c", id: c.id }, 180), cliente: c });
+  }
+  if (m === "POST" && ruta === "/api/cuenta/login") {
+    if (limitar(ip, "clog", 12, 15 * 60e3)) return error(res, 429, "Demasiados intentos. Espera 15 minutos.");
+    const b = await leerJson(req);
+    const c = (await q(`SELECT * FROM clientes WHERE email = $1`, [limpiarEmail(b.email)]))[0];
+    if (!c || !passOk(b.clave, c.hash)) return error(res, 401, "Correo o contraseña incorrectos.");
+    return enviar(res, 200, { token: crearToken({ r: "c", id: c.id }, 180), cliente: { id: c.id, nombre: c.nombre, email: c.email, telefono: c.telefono } });
+  }
+  if (m === "POST" && ruta === "/api/cuenta/recuperar") {
+    if (limitar(ip, "rec", 5, 60 * 60e3)) return error(res, 429, "Demasiados intentos. Espera un rato.");
+    const b = await leerJson(req);
+    const c = (await q(`SELECT * FROM clientes WHERE email = $1`, [limpiarEmail(b.email)]))[0];
+    if (c) {
+      const cod = String(crypto.randomInt(100000, 1000000));
+      await q(`UPDATE clientes SET reset_codigo = $1, reset_exp = $2 WHERE id = $3`, [hashPass(cod), Date.now() + 15 * 60e3, c.id]);
+      enviarCorreo(c.email, `Tu código: ${cod}`, plantilla("Recupera tu contraseña", `<p>Tu código es:</p><p style="font-size:32px;font-weight:bold;letter-spacing:6px;margin:8px 0">${cod}</p><p style="color:#555">Vence en 15 minutos. Si no lo pediste, ignora este correo.</p>`, (await getConfig()).negocio));
+    }
+    return enviar(res, 200, { ok: true }); // misma respuesta exista o no la cuenta
+  }
+  if (m === "POST" && ruta === "/api/cuenta/restablecer") {
+    if (limitar(ip, "rst", 10, 15 * 60e3)) return error(res, 429, "Demasiados intentos. Espera unos minutos.");
+    const b = await leerJson(req);
+    const c = (await q(`SELECT * FROM clientes WHERE email = $1`, [limpiarEmail(b.email)]))[0];
+    if (!c || !c.reset_codigo || Number(c.reset_exp) < Date.now() || !passOk(String(b.codigo || "").trim(), c.reset_codigo)) return error(res, 400, "El código no es válido o ya venció.");
+    if (String(b.clave || "").length < 6) return error(res, 400, "La contraseña debe tener al menos 6 caracteres.");
+    await q(`UPDATE clientes SET hash = $1, reset_codigo = NULL, reset_exp = NULL WHERE id = $2`, [hashPass(b.clave), c.id]);
+    return enviar(res, 200, { token: crearToken({ r: "c", id: c.id }, 180), cliente: { id: c.id, nombre: c.nombre, email: c.email, telefono: c.telefono } });
+  }
+  if (ruta === "/api/cuenta" || ruta === "/api/cuenta/reservas") {
+    const cli = await clienteDe(req);
+    if (!cli) return error(res, 401, "Ingresa a tu cuenta.");
+    if (m === "GET" && ruta === "/api/cuenta") return enviar(res, 200, { cliente: cli });
+    if (m === "PUT" && ruta === "/api/cuenta") {
+      const b = await leerJson(req);
+      const nombre = texto(b.nombre, 60) || cli.nombre, tel = digitos(b.telefono).length >= 8 ? limpiarTel(b.telefono).slice(0, 16) : cli.telefono;
+      await q(`UPDATE clientes SET nombre = $1, telefono = $2 WHERE id = $3`, [nombre, tel, cli.id]);
+      return enviar(res, 200, { cliente: { ...cli, nombre, telefono: tel } });
+    }
+    if (m === "GET" && ruta === "/api/cuenta/reservas") {
+      const r = await q(`SELECT * FROM reservas WHERE cliente_id = $1 OR email = $2 ORDER BY fecha DESC, hora DESC LIMIT 50`, [cli.id, cli.email]);
+      return enviar(res, 200, { reservas: r.map(fila), hoy: ahoraCL().fecha });
+    }
+  }
+
+  // ----- Anfitrión -----
+  if (m === "POST" && ruta === "/api/admin/login") {
+    if (limitar(ip, "log", 10, 15 * 60e3)) return error(res, 429, "Demasiados intentos. Espera 15 minutos.");
+    const b = await leerJson(req);
+    if (!(await claveOk(b.clave))) return error(res, 401, "Clave incorrecta.");
+    return enviar(res, 200, { token: crearToken() });
+  }
+
+  if (ruta.startsWith("/api/admin/")) {
+    if (!tokenValido(req)) return error(res, 401, "Sesión vencida. Ingresa tu clave.");
+    const cfg = await getConfig();
+
+    if (m === "GET" && ruta === "/api/admin/reservas") {
+      const desde = url.searchParams.get("desde"), hasta = url.searchParams.get("hasta");
+      if (!esFecha(desde) || !esFecha(hasta)) return error(res, 400, "Fechas inválidas");
+      const r = await q(`SELECT * FROM reservas WHERE fecha >= $1 AND fecha <= $2 ORDER BY fecha, hora`, [desde, hasta]);
+      return enviar(res, 200, { reservas: r.map(fila), hoy: ahoraCL().fecha });
+    }
+
+    if (m === "GET" && ruta === "/api/admin/buscar") {
+      const t = texto(url.searchParams.get("q"), 40).toLowerCase();
+      if (t.length < 2) return enviar(res, 200, { reservas: [] });
+      const r = await q(`SELECT * FROM reservas ORDER BY fecha DESC, hora DESC LIMIT 2000`);
+      const d = digitos(t);
+      return enviar(res, 200, { reservas: r.filter((x) => x.nombre.toLowerCase().includes(t) || (x.email || "").includes(t) || x.id.toLowerCase() === t || (d.length >= 4 && digitos(x.telefono).includes(d))).slice(0, 100).map(fila) });
+    }
+
+    if (m === "GET" && ruta === "/api/admin/horas") {
+      const fecha = url.searchParams.get("fecha"), dur = Math.max(5, Math.min(480, +url.searchParams.get("duracion") || 30));
+      if (!esFecha(fecha)) return error(res, 400, "Fecha inválida");
+      return enviar(res, 200, { horas: await horasLibres(fecha, dur, { admin: true, excluir: url.searchParams.get("excluir") }) });
+    }
+
+    if (m === "POST" && ruta === "/api/admin/reservas") {
+      const b = await leerJson(req);
+      const r = {
+        id: codigo(), fecha: b.fecha, hora: b.hora, duracion: Math.max(5, Math.min(480, +b.duracion || 30)),
+        servicio: texto(b.servicio, 60) || "Servicio", precio: Math.max(0, Math.round(+b.precio || 0)),
+        nombre: texto(b.nombre, 60), telefono: limpiarTel(b.telefono).slice(0, 16), email: esEmail(limpiarEmail(b.email)) ? limpiarEmail(b.email) : "", estado: "pendiente",
+        nota: texto(b.nota, 300), origen: "panel", creado: Date.now(),
+      };
+      if (!esFecha(r.fecha) || !esHora(r.hora) || r.nombre.length < 1) return error(res, 400, "Falta nombre, día u hora.");
+      await q(`INSERT INTO reservas (id, fecha, hora, duracion, servicio, precio, nombre, telefono, email, estado, nota, origen, creado) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        [r.id, r.fecha, r.hora, r.duracion, r.servicio, r.precio, r.nombre, r.telefono, r.email, r.estado, r.nota, r.origen, r.creado]);
+      if (r.email && b.avisar) correosReserva(r, "nueva");
+      return enviar(res, 201, { reserva: r });
+    }
+
+    const mr = /^\/api\/admin\/reservas\/([A-Z0-9]+)$/.exec(ruta);
+    if (mr && m === "PATCH") {
+      const b = await leerJson(req);
+      const r = (await q(`SELECT * FROM reservas WHERE id = $1`, [mr[1]]))[0];
+      if (!r) return error(res, 404, "No existe");
+      const n = { ...fila(r) };
+      if (b.estado && ["pendiente", "llego", "atendido", "novino", "cancelada"].includes(b.estado)) n.estado = b.estado;
+      if (b.nota !== undefined) n.nota = texto(b.nota, 300);
+      if (b.nombre !== undefined) n.nombre = texto(b.nombre, 60) || n.nombre;
+      if (b.telefono !== undefined) n.telefono = limpiarTel(b.telefono).slice(0, 16);
+      if (b.email !== undefined) n.email = esEmail(limpiarEmail(b.email)) ? limpiarEmail(b.email) : "";
+      if (b.servicio !== undefined) n.servicio = texto(b.servicio, 60) || n.servicio;
+      if (b.precio !== undefined) n.precio = Math.max(0, Math.round(+b.precio || 0));
+      if (b.duracion !== undefined) n.duracion = Math.max(5, Math.min(480, +b.duracion || 30));
+      if (esFecha(b.fecha)) n.fecha = b.fecha;
+      if (esHora(b.hora)) n.hora = b.hora;
+      await q(`UPDATE reservas SET estado=$1, nota=$2, nombre=$3, telefono=$4, servicio=$5, precio=$6, duracion=$7, fecha=$8, hora=$9, email=$10 WHERE id=$11`,
+        [n.estado, n.nota, n.nombre, n.telefono, n.servicio, n.precio, n.duracion, n.fecha, n.hora, n.email || "", n.id]);
+      return enviar(res, 200, { reserva: n });
+    }
+    if (mr && m === "DELETE") {
+      await q(`DELETE FROM reservas WHERE id = $1`, [mr[1]]);
+      return enviar(res, 200, { ok: true });
+    }
+
+    if (m === "GET" && ruta === "/api/admin/bloqueos") {
+      const r = await q(`SELECT * FROM bloqueos WHERE fecha >= $1 ORDER BY fecha, desde`, [sumarDias(ahoraCL().fecha, -1)]);
+      return enviar(res, 200, { bloqueos: r });
+    }
+    if (m === "POST" && ruta === "/api/admin/bloqueos") {
+      const b = await leerJson(req);
+      if (!esFecha(b.fecha)) return error(res, 400, "Elige un día.");
+      const todo = !b.desde && !b.hasta;
+      if (!todo && (!esHora(b.desde) || !esHora(b.hasta) || b.desde >= b.hasta)) return error(res, 400, "Revisa las horas del bloqueo.");
+      const hastaF = esFecha(b.hastaFecha) && b.hastaFecha >= b.fecha ? b.hastaFecha : b.fecha;
+      let f = b.fecha, n = 0;
+      while (f <= hastaF && n < 62) {
+        await q(`INSERT INTO bloqueos (id, fecha, desde, hasta, motivo) VALUES ($1,$2,$3,$4,$5)`, [codigo(), f, todo ? null : b.desde, todo ? null : b.hasta, texto(b.motivo, 80)]);
+        f = sumarDias(f, 1); n++;
+      }
+      return enviar(res, 201, { ok: true, dias: n });
+    }
+    const mb = /^\/api\/admin\/bloqueos\/([A-Z0-9]+)$/.exec(ruta);
+    if (mb && m === "DELETE") {
+      await q(`DELETE FROM bloqueos WHERE id = $1`, [mb[1]]);
+      return enviar(res, 200, { ok: true });
+    }
+
+    if (m === "PUT" && ruta === "/api/admin/clave") {
+      const b = await leerJson(req);
+      if (!(await claveOk(b.actual))) return error(res, 400, "La clave actual no es correcta.");
+      if (!/^\d{4}$/.test(String(b.nueva || ""))) return error(res, 400, "La clave nueva debe tener 4 números.");
+      await q(`INSERT INTO ajustes (clave, valor) VALUES ($1, $2) ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor`, ["clave", hashClave(b.nueva).toString("hex")]);
+      return enviar(res, 200, { ok: true });
+    }
+
+    if (m === "GET" && ruta === "/api/admin/avisos/clave") return enviar(res, 200, { clave: clavesPush ? clavesPush.publicKey : null });
+    if (m === "POST" && ruta === "/api/admin/avisos") {
+      const b = await leerJson(req);
+      if (!b.sub || typeof b.sub.endpoint !== "string" || !/^https:\/\//.test(b.sub.endpoint)) return error(res, 400, "Suscripción inválida");
+      await q(`INSERT INTO avisos (endpoint, datos, creado) VALUES ($1, $2, $3) ON CONFLICT (endpoint) DO UPDATE SET datos = EXCLUDED.datos`, [b.sub.endpoint, JSON.stringify(b.sub), Date.now()]);
+      return enviar(res, 201, { ok: true });
+    }
+    if (m === "POST" && ruta === "/api/admin/avisos/borrar") {
+      const b = await leerJson(req);
+      await q(`DELETE FROM avisos WHERE endpoint = $1`, [String(b.endpoint || "")]);
+      return enviar(res, 200, { ok: true });
+    }
+    if (m === "POST" && ruta === "/api/admin/avisos/prueba") {
+      await avisarAnfitrion("¡Avisos activados!", "Así te llegará cada reserva nueva 💈");
+      return enviar(res, 200, { ok: true });
+    }
+
+    if (m === "GET" && ruta === "/api/admin/ajustes") return enviar(res, 200, cfg);
+    if (m === "PUT" && ruta === "/api/admin/ajustes") {
+      const b = await leerJson(req);
+      const n = { ...cfg };
+      if (b.negocio) n.negocio = Object.fromEntries(["nombre", "lema", "whatsapp", "instagram", "direccion", "email"].map((k) => [k, texto(b.negocio[k], 120)]));
+      if (Array.isArray(b.servicios)) {
+        n.servicios = b.servicios.slice(0, 30).map((s, i) => ({
+          id: texto(s.id, 40).replace(/[^a-z0-9-]/gi, "") || "s" + i + Date.now().toString(36),
+          nombre: texto(s.nombre, 60) || "Servicio", precio: Math.max(0, Math.round(+s.precio || 0)),
+          duracion: Math.max(5, Math.min(480, Math.round(+s.duracion || 30))), desc: texto(s.desc, 160),
+        }));
+      }
+      if (b.horario) {
+        n.horario = {};
+        for (let d = 0; d < 7; d++) {
+          const h = b.horario[d];
+          n.horario[d] = h && esHora(h.abre) && esHora(h.cierra) && h.abre < h.cierra ? { abre: h.abre, cierra: h.cierra, almuerzo: rango(h.almuerzo) ? h.almuerzo.replace(/\s/g, "") : "" } : null;
+        }
+      }
+      for (const [k, lo, hi] of [["intervalo", 5, 120], ["anticipacion", 0, 1440], ["diasAdelante", 1, 120], ["maxPorTelefono", 1, 10]])
+        if (b[k] !== undefined) n[k] = Math.max(lo, Math.min(hi, Math.round(+b[k] || lo)));
+      await guardarConfig(n);
+      return enviar(res, 200, n);
+    }
+    return error(res, 404, "No encontrado");
+  }
+
+  return error(res, 404, "No encontrado");
+}
+
+initDb().then(prepararPush).then(() => {
+  http.createServer((req, res) => {
+    manejar(req, res).catch((e) => { console.error(e); if (!res.headersSent) error(res, 500, "Error del servidor. Intenta de nuevo."); });
+  }).listen(PORT, () => console.log("True Barber escuchando en puerto " + PORT));
+}).catch((e) => { console.error("No se pudo iniciar la base de datos", e); process.exit(1); });
