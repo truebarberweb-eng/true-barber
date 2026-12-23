@@ -284,12 +284,27 @@ footer summary{cursor:pointer;text-align:center;color:var(--ink);font-weight:600
 footer ul{list-style:none;padding:0;margin:10px 0 0}
 footer li{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #1f1f23}
 footer .adm{color:#555;font-size:12px}
+.ubic{display:grid;gap:14px;max-width:960px;margin:0 auto;padding:28px 16px;text-align:left}
+.ubic .caja{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:24px}
+.ubic small{color:var(--red2);font-weight:700;letter-spacing:.3em;font-size:12px}
+.ubic h2{margin:8px 0 10px;font-size:28px;line-height:1.15;color:var(--ink)}
+.ubic p{margin:0 0 18px;font-size:17px;color:var(--ink)}
+.ubic .bts{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.ubic .bts a{display:block;text-align:center;padding:14px 10px;border-radius:14px;font-weight:700;text-decoration:none}
+.ubic .gm{background:#fff;color:#1a73e8}.ubic .wz{background:#33ccff;color:#06222c}
+.ubic .ws{background:#25d366;color:#062b14;grid-column:1/-1}
+.ubic .ig{background:linear-gradient(45deg,#f09433,#dc2743,#bc1888);color:#fff;grid-column:1/-1}
+.ubic iframe{width:100%;height:100%;min-height:300px;border:0;border-radius:22px;background:var(--card)}
+@media(min-width:720px){.ubic{grid-template-columns:1fr 1fr}}
 </style>
 <footer>
+ <div class="ubic" id="ubic" hidden>
+  <div class="caja"><small>UBICACIÓN</small><h2>Visítanos en la barbería</h2><p id="ubicDir"></p><div class="bts" id="ubicBts"></div></div>
+  <iframe id="mapa" title="Mapa de la barbería" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+ </div>
  <div class="wrap">
   <div class="links" id="links"><button type="button" id="irMis">Mis reservas</button><button type="button" data-cuenta="">Mi cuenta</button><button type="button" id="irCancelar">Cancelar con código</button></div>
   <details><summary>Horario de atención</summary><ul id="hor"></ul></details>
-  <p id="dir" style="margin:0 0 10px"></p>
   <a class="adm" href="/admin">Acceso barbería</a>
  </div>
 </footer>
@@ -477,8 +492,13 @@ $("pSalir").onclick=()=>{cerrarSesion();cuenta("login")};
 function pintarNegocio(){
  const n=info.negocio;document.title=(n.nombre||"True Barber")+" · Reserva tu hora";
  const wa=(n.whatsapp||"").replace(/\D/g,""),ig=(n.instagram||"").replace(/^@/,"").replace(/[^\w.]/g,"");
- $("links").insertAdjacentHTML("beforeend",(wa?`<a href="https://wa.me/${wa}" target="_blank" rel="noopener">WhatsApp</a>`:"")+(ig?`<a href="https://instagram.com/${ig}" target="_blank" rel="noopener">Instagram</a>`:"")+(n.direccion?`<a href="https://maps.google.com/?q=${encodeURIComponent(n.direccion)}" target="_blank" rel="noopener">Cómo llegar</a>`:""));
- $("dir").textContent=n.direccion?"📍 "+n.direccion:"";
+ const lk=(c,href,t)=>`<a class="${c}" href="${href}" target="_blank" rel="noopener">${t}</a>`;
+ const redes=(wa?lk("ws","https://wa.me/"+wa,"WhatsApp"):"")+(ig?lk("ig","https://instagram.com/"+ig,"Instagram"):"");
+ if(n.direccion){const d=encodeURIComponent(n.direccion);
+  $("ubic").hidden=false;$("ubicDir").textContent=n.direccion;
+  $("ubicBts").innerHTML=lk("gm","https://www.google.com/maps/search/?api=1&query="+d,"Google Maps")+lk("wz","https://waze.com/ul?q="+d+"&navigate=yes","Waze")+redes;
+  $("mapa").src="https://maps.google.com/maps?q="+d+"&z=16&output=embed";
+ }else $("links").insertAdjacentHTML("beforeend",redes);
  $("hor").innerHTML=[1,2,3,4,5,6,0].map(d=>{const h=info.horario[d];return`<li>${DIAS[d]}<span>${h?esc(h.abre+" – "+h.cierra):"Cerrado"}</span></li>`}).join("");
 }
 
