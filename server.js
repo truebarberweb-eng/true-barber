@@ -79,7 +79,7 @@ const DEFAULT_CONFIG = {
   anticipacion: 60, // minutos mínimos antes de reservar
   horasFijas: "10:00, 11:00, 12:00, 16:00, 17:00, 18:00, 19:00, 20:00, 21:00", // vacío = cada "intervalo" minutos
   especiales: [], // precios distintos en fechas puntuales: { fecha, servicio, precio }
-  sobrecupos: [], // horas extra en una fecha, aunque ya haya alguien: { fecha, hora, precio (0 = normal) }
+  sobrecupos: [], // horas extra en una fecha, aunque ya haya alguien: { fecha, hora, servicio ("" = cualquiera), precio (0 = normal) }
   diasAdelante: 30, // hasta cuántos días adelante se puede reservar
   maxPorTelefono: 2, // reservas futuras activas por teléfono
 };
@@ -136,12 +136,12 @@ function rango(s) { // "14:00-15:00" -> [840,900]
 }
 
 // Todas las horas del día con su estado: [{ hora, libre }] (null si cierra ese día)
-async function horasDelDia(fecha, duracion, { admin = false, excluir = null, solo = "" } = {}) {
+async function horasDelDia(fecha, duracion, { admin = false, excluir = null, solo = "", servicio = "" } = {}) {
   const cfg = await getConfig();
   const hoy = ahoraCL();
   if (!admin && (fecha < hoy.fecha || fecha > sumarDias(hoy.fecha, cfg.diasAdelante))) return null;
-  // Los sobrecupos no aplican a servicios con hora fija (ondulación y visos)
-  const extras = esHora(solo) ? [] : (cfg.sobrecupos || []).filter((x) => x.fecha === fecha);
+  // Sobrecupo de un servicio elegido, o "cualquiera" (no incluye los de hora fija: ondulación y visos)
+  const extras = (cfg.sobrecupos || []).filter((x) => x.fecha === fecha && (admin || (x.servicio ? x.servicio === servicio : !esHora(solo))));
   const h = cfg.horario[diaSemana(fecha)] || (extras.length ? { abre: "00:00", cierra: "00:00", almuerzo: "" } : null);
   if (!h) return null;
   const alm = rango(h.almuerzo);
@@ -159,7 +159,7 @@ async function horasDelDia(fecha, duracion, { admin = false, excluir = null, sol
   const inicios = [];
   const cerrado = !cfg.horario[diaSemana(fecha)]; // día cerrado: solo salen los sobrecupos
   const fijas = esHora(solo) || cerrado ? [] : listaHoras(cfg.horasFijas);
-  if (esHora(solo)) inicios.push(toMin(solo));
+  if (esHora(solo)) { if (!cerrado) inicios.push(toMin(solo)); }
   else if (fijas.length) inicios.push(...fijas.map(toMin));
   else for (let t = ini; t + duracion <= fin; t += paso) inicios.push(t);
   for (const t of inicios) {
@@ -440,7 +440,7 @@ async function manejar(req, res) {
     const fecha = url.searchParams.get("fecha");
     const s = cfg.servicios.find((x) => x.id === url.searchParams.get("servicio"));
     if (!esFecha(fecha) || !s) return error(res, 400, "Datos inválidos");
-    const todas = (await horasDelDia(fecha, +s.duracion, { solo: s.solo })) || [];
+    const todas = (await horasDelDia(fecha, +s.duracion, { solo: s.solo, servicio: s.id })) || [];
     return enviar(res, 200, { horas: todas.filter((x) => x.libre).map((x) => x.hora), todas });
   }
 
@@ -451,7 +451,7 @@ async function manejar(req, res) {
     const hoy = ahoraCL().fecha, dias = [];
     for (let i = 0; i <= cfg.diasAdelante; i++) {
       const f = sumarDias(hoy, i);
-      const t = await horasDelDia(f, +s.duracion, { solo: s.solo });
+      const t = await horasDelDia(f, +s.duracion, { solo: s.solo, servicio: s.id });
       dias.push({ fecha: f, estado: !t || !t.length ? "cerrado" : t.some((x) => x.libre) ? "libre" : "lleno" });
     }
     return enviar(res, 200, { hoy, dias });
@@ -472,7 +472,7 @@ async function manejar(req, res) {
     if (digitos(tel).length < 8) return error(res, 400, "Escribe un teléfono válido.");
     if (!esEmail(email)) return error(res, 400, "Escribe un correo válido para enviarte la confirmación.");
     return enFila(async () => {
-      const cupo = ((await horasDelDia(b.fecha, +s.duracion, { solo: s.solo })) || []).find((x) => x.libre && x.hora === b.hora);
+      const cupo = ((await horasDelDia(b.fecha, +s.duracion, { solo: s.solo, servicio: s.id })) || []).find((x) => x.libre && x.hora === b.hora);
       if (!cupo) return error(res, 409, "Esa hora se acaba de ocupar. Elige otra.");
       const hoy = ahoraCL().fecha;
       const fin9 = digitos(tel).slice(-9);
@@ -729,7 +729,7 @@ async function manejar(req, res) {
         const vistos = new Set();
         n.sobrecupos = b.sobrecupos.slice(0, 200)
           .filter((e) => esFecha(e.fecha) && esHora(e.hora) && e.hora < "24:00" && !vistos.has(e.fecha + e.hora) && vistos.add(e.fecha + e.hora))
-          .map((e) => ({ fecha: e.fecha, hora: e.hora, precio: Math.max(0, Math.round(+e.precio || 0)) }));
+          .map((e) => ({ fecha: e.fecha, hora: e.hora, servicio: n.servicios.some((s) => s.id === e.servicio) ? e.servicio : "", precio: Math.max(0, Math.round(+e.precio || 0)) }));
       }
       if (b.horario) {
         n.horario = {};
