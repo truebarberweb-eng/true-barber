@@ -363,6 +363,7 @@ dialog h3{margin:0;font:400 22px 'Alfa Slab One',Georgia,serif;color:var(--red2)
   <p style="margin:0;font-size:14px;color:var(--mut)">Si ya sabes quién es, anota sus datos y queda en tu agenda. Si los dejas vacíos, la hora se publica en la web y el cliente pone sus datos al reservar.</p>
   <div class="g2"><label>Nombre<input id="xN" maxlength="60" autocomplete="off"></label><label>Teléfono<input id="xT" type="tel" inputmode="tel" placeholder="+56 9 1234 5678"></label></div>
   <div class="sug" id="xSug"></div>
+  <label>Correo (para avisarle)<input id="xE" type="email" inputmode="email" placeholder="cliente@correo.cl"></label>
   <p class="err" id="xErr"></p>
   <div class="btns"><button class="btn" id="xCan" type="button">Cerrar</button><button class="btn pri" type="submit">Activar</button></div>
  </form>
@@ -564,8 +565,7 @@ function sugerir(campo,caja,alElegir){
  });
  $(caja).onclick=e=>{const b=e.target.closest("[data-i]");if(!b)return;const c=vistas[b.dataset.i];$(campo).value=c.nombre;$(caja).innerHTML="";alElegir(c)};
 }
-let correoSc="";
-sugerir("xN","xSug",c=>{correoSc=c?.email||"";if(c)$("xT").value=c.telefono});
+sugerir("xN","xSug",c=>{$("xE").value=c?.email||"";if(c)$("xT").value=c.telefono});
 sugerir("rN","rSug",c=>{if(c){$("rT").value=c.telefono;$("rE").value=c.email}});
 
 // ---- Sobrecupo rápido desde la agenda ----
@@ -580,7 +580,7 @@ async function guardarSc(cambiar){ // lee lo último guardado antes de escribir
 }
 $("scBtn").onclick=()=>{
  if(!cfg)return;
- $("fSc").reset();$("xErr").textContent="";$("xSug").innerHTML="";correoSc="";cargarCuentas();$("xF").value=sel>=hoy?sel:hoy;
+ $("fSc").reset();$("xErr").textContent="";$("xSug").innerHTML="";cargarCuentas();$("xF").value=sel>=hoy?sel:hoy;
  $("xS").innerHTML=`<option value="">Cualquiera (menos ondulación y visos)</option>`+cfg.servicios.map(s=>`<option value="${esc(s.id)}">${esc(s.nombre)}</option>`).join("");
  $("dSc").showModal();
 };
@@ -594,8 +594,8 @@ $("fSc").addEventListener("submit",async e=>{
  if(nombre&&!s){$("xErr").textContent="Elige el servicio de esta persona.";return}
  try{
   if(nombre){
-   const d=await api("/api/admin/reservas",{method:"POST",body:JSON.stringify({sobrecupo:true,fecha,hora,nombre,telefono,email:correoSc,servicio:s.nombre,duracion:s.duracion,precio:precio||precioEn(s,fecha)})});
-   vistos.add(d.reserva.id);$("dSc").close();await cargar();toast("Sobrecupo anotado en tu agenda");
+   const d=await api("/api/admin/reservas",{method:"POST",body:JSON.stringify({sobrecupo:true,fecha,hora,nombre,telefono,email:$("xE").value.trim(),servicio:s.nombre,duracion:s.duracion,precio:precio||precioEn(s,fecha)})});
+   vistos.add(d.reserva.id);$("dSc").close();await cargar();toast(d.reserva.email?"Sobrecupo anotado. Enviando aviso al cliente":"Sobrecupo anotado (sin correo para avisarle)");
   }else{
    await guardarSc(l=>[...l.filter(x=>!(x.fecha===fecha&&x.hora===hora)),{fecha,hora,servicio,precio}]);
    $("dSc").close();toast("Sobrecupo activado en la web ✓");

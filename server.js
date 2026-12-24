@@ -354,14 +354,15 @@ async function avisarAnfitrion(titulo, cuerpo) {
 
 async function correosReserva(r, tipo) {
   const corto = `${fechaLarga(r.fecha)} · ${r.hora}`;
-  if (tipo === "nueva") avisarAnfitrion(`Nueva reserva: ${r.nombre}`, `${r.servicio} · ${corto}`);
+  const sc = r.origen === "sobrecupo";
+  if (tipo === "nueva") avisarAnfitrion(`${sc ? "Nuevo sobrecupo" : "Nueva reserva"}: ${r.nombre}`, `${r.servicio} · ${corto}`);
   if (tipo === "cancelada") avisarAnfitrion(`Canceló: ${r.nombre}`, `${r.servicio} · ${corto}`);
   const cfg = await getConfig(), n = cfg.negocio;
   if (tipo === "nueva") {
-    enviarCorreo(r.email, `Hora reservada: ${fechaLarga(r.fecha)} a las ${r.hora}`,
-      plantilla(`¡Te esperamos, ${escH(r.nombre.split(" ")[0])}!`, `<p style="margin:0 0 14px">Tu hora quedó reservada:</p>${tablaReserva(r)}<p style="color:#555;font-size:14px">Si no puedes venir, cancela desde la página con tu código para liberar la hora.</p>`, n));
-    if (n.email) enviarCorreo(n.email, `Nueva reserva: ${r.nombre} · ${fechaLarga(r.fecha)} ${r.hora}`,
-      plantilla("Nueva reserva", `${tablaReserva(r)}<p>Cliente: <b>${escH(r.nombre)}</b><br>Teléfono: ${escH(r.telefono)}<br>Correo: ${escH(r.email)}</p>`, n));
+    enviarCorreo(r.email, `${sc ? "Sobrecupo reservado" : "Hora reservada"}: ${fechaLarga(r.fecha)} a las ${r.hora}`,
+      plantilla(`¡Te esperamos, ${escH(r.nombre.split(" ")[0])}!`, `<p style="margin:0 0 14px">Tu ${sc ? "sobrecupo" : "hora"} quedó ${sc ? "reservado" : "reservada"}:</p>${tablaReserva(r)}<p style="color:#555;font-size:14px">Si no puedes venir, cancela desde la página con tu código para liberar la hora.</p>`, n));
+    if (n.email) enviarCorreo(n.email, `${sc ? "Nuevo sobrecupo" : "Nueva reserva"}: ${r.nombre} · ${fechaLarga(r.fecha)} ${r.hora}`,
+      plantilla(sc ? "Nuevo sobrecupo" : "Nueva reserva", `${tablaReserva(r)}<p>Cliente: <b>${escH(r.nombre)}</b><br>Teléfono: ${escH(r.telefono)}<br>Correo: ${escH(r.email)}</p>`, n));
   } else if (tipo === "cancelada") {
     enviarCorreo(r.email, `Reserva cancelada: ${fechaLarga(r.fecha)} ${r.hora}`, plantilla("Tu reserva fue cancelada", `${tablaReserva(r)}<p>Puedes reservar otra hora cuando quieras.</p>`, n));
     if (n.email) enviarCorreo(n.email, `Cancelación: ${r.nombre} · ${fechaLarga(r.fecha)} ${r.hora}`, plantilla("Un cliente canceló", `${tablaReserva(r)}<p>${escH(r.nombre)} · ${escH(r.telefono)}</p>`, n));
@@ -621,7 +622,7 @@ async function manejar(req, res) {
       if (b.sobrecupo || cupo?.sobrecupo) r.origen = "sobrecupo";
       await q(`INSERT INTO reservas (id, fecha, hora, duracion, servicio, precio, nombre, telefono, email, estado, nota, origen, creado) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
         [r.id, r.fecha, r.hora, r.duracion, r.servicio, r.precio, r.nombre, r.telefono, r.email, r.estado, r.nota, r.origen, r.creado]);
-      if (r.email && b.avisar) correosReserva(r, "nueva");
+      if (b.sobrecupo || (r.email && b.avisar)) correosReserva(r, "nueva"); // el sobrecupo avisa siempre al panel y al cliente
       return enviar(res, 201, { reserva: r });
     }
 
