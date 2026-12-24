@@ -75,6 +75,7 @@ h2{font-size:26px;line-height:1.2;margin:4px 0 16px;font-weight:700}
 .op .t{flex:1}
 .op b{display:block;font-size:19px;font-weight:700}
 .op small{display:block;color:var(--mut);font-size:14px}
+.op small.ds{color:#ff8a80;font-weight:600;margin-top:4px;line-height:1.35}
 .op .p{font-weight:700;font-size:19px;color:var(--red2);white-space:nowrap}
 .op .fl{color:#555;font-size:26px}
 .dias{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
@@ -387,7 +388,7 @@ $("alInicio").onclick=()=>ir(1);
 document.addEventListener("click",e=>{const b=e.target.closest("[data-ir]");if(b)ir(+b.dataset.ir)});
 
 function pintarServicios(){
- $("servs").innerHTML=info.servicios.map(s=>`<button class="op" type="button" data-s="${esc(s.id)}"><span class="t"><b>${esc(s.nombre)}</b><small>${+s.duracion} min aprox.${s.solo?" · Solo a las "+esc(s.solo):""}</small></span><span class="p">${s.desde?"<small>Desde </small>":""}${clp(s.precio)}</span><span class="fl">›</span></button>`).join("")||`<div class="vacio"><b>Pronto</b>Aún no hay servicios publicados.</div>`;
+ $("servs").innerHTML=info.servicios.map(s=>`<button class="op" type="button" data-s="${esc(s.id)}"><span class="t"><b>${esc(s.nombre)}</b><small>${+s.duracion} min aprox.${s.solo?" · Solo a las "+esc(s.solo):""}</small>${s.desc?`<small class="ds">${esc(s.desc)}</small>`:""}</span><span class="p">${s.desde?"<small>Desde </small>":""}${clp(s.precio)}</span><span class="fl">›</span></button>`).join("")||`<div class="vacio"><b>Pronto</b>Aún no hay servicios publicados.</div>`;
 }
 $("servs").onclick=e=>{const b=e.target.closest("[data-s]");if(!b)return;st.servicio=b.dataset.s;diasEstado=null;st.fecha=null;st.hora=null;ir(2)};
 
