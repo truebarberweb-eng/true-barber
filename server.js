@@ -79,6 +79,7 @@ const DEFAULT_CONFIG = {
   anticipacion: 60, // minutos mínimos antes de reservar
   horasFijas: "10:00, 11:00, 12:00, 16:00, 17:00, 18:00, 19:00, 20:00, 21:00", // vacío = cada "intervalo" minutos
   especiales: [], // precios distintos en fechas puntuales: { fecha, servicio, precio }
+  sobrecupos: [], // horas extra en una fecha, aunque ya haya alguien: { fecha, hora, precio (0 = normal) }
   diasAdelante: 30, // hasta cuántos días adelante se puede reservar
   maxPorTelefono: 2, // reservas futuras activas por teléfono
 };
@@ -139,11 +140,13 @@ async function horasDelDia(fecha, duracion, { admin = false, excluir = null, sol
   const cfg = await getConfig();
   const hoy = ahoraCL();
   if (!admin && (fecha < hoy.fecha || fecha > sumarDias(hoy.fecha, cfg.diasAdelante))) return null;
-  const h = cfg.horario[diaSemana(fecha)];
+  // Los sobrecupos no aplican a servicios con hora fija (ondulación y visos)
+  const extras = esHora(solo) ? [] : (cfg.sobrecupos || []).filter((x) => x.fecha === fecha);
+  const h = cfg.horario[diaSemana(fecha)] || (extras.length ? { abre: "00:00", cierra: "00:00", almuerzo: "" } : null);
   if (!h) return null;
   const alm = rango(h.almuerzo);
   const ocupado = [];
-  const res = await q(`SELECT id, hora, duracion, estado FROM reservas WHERE fecha = $1`, [fecha]);
+  const res = await q(`SELECT id, hora, duracion, estado, origen FROM reservas WHERE fecha = $1`, [fecha]);
   for (const r of res) if (ACTIVOS.includes(r.estado) && r.id !== excluir) ocupado.push([toMin(r.hora), toMin(r.hora) + Number(r.duracion)]);
   const bl = await q(`SELECT desde, hasta FROM bloqueos WHERE fecha = $1`, [fecha]);
   for (const b of bl) {
@@ -154,7 +157,8 @@ async function horasDelDia(fecha, duracion, { admin = false, excluir = null, sol
   const ini = toMin(h.abre), fin = toMin(h.cierra), paso = Math.max(5, +cfg.intervalo || 30);
   // Un servicio con hora fija se ofrece solo a esa hora; el resto, cada "paso" minutos
   const inicios = [];
-  const fijas = esHora(solo) ? [] : listaHoras(cfg.horasFijas);
+  const cerrado = !cfg.horario[diaSemana(fecha)]; // día cerrado: solo salen los sobrecupos
+  const fijas = esHora(solo) || cerrado ? [] : listaHoras(cfg.horasFijas);
   if (esHora(solo)) inicios.push(toMin(solo));
   else if (fijas.length) inicios.push(...fijas.map(toMin));
   else for (let t = ini; t + duracion <= fin; t += paso) inicios.push(t);
@@ -166,7 +170,16 @@ async function horasDelDia(fecha, duracion, { admin = false, excluir = null, sol
     if (!exacta && alm && t < alm[1] && t + duracion > alm[0]) continue; // almuerzo: no se muestra
     out.push({ hora: toHora(t), libre: !ocupado.some(([a, b]) => t < b && t + duracion > a) });
   }
-  return out;
+  // Sobrecupo: abre un cupo más a esa hora aunque esté ocupada, hasta que alguien lo tome
+  for (const e of extras) {
+    if (!admin && fecha === hoy.fecha && toMin(e.hora) <= hoy.min) continue;
+    if (res.some((r) => r.origen === "sobrecupo" && r.hora === e.hora && r.id !== excluir && ACTIVOS.includes(r.estado))) continue;
+    const i = out.findIndex((x) => x.hora === e.hora);
+    if (i >= 0 && out[i].libre) continue; // la hora normal sigue libre: se ofrece primero esa
+    const x = { hora: e.hora, libre: true, sobrecupo: true, precio: e.precio || 0 };
+    if (i >= 0) out[i] = x; else out.push(x);
+  }
+  return out.sort((a, b) => a.hora.localeCompare(b.hora));
 }
 async function horasLibres(fecha, duracion, opts) {
   return ((await horasDelDia(fecha, duracion, opts)) || []).filter((x) => x.libre).map((x) => x.hora);
@@ -459,14 +472,14 @@ async function manejar(req, res) {
     if (digitos(tel).length < 8) return error(res, 400, "Escribe un teléfono válido.");
     if (!esEmail(email)) return error(res, 400, "Escribe un correo válido para enviarte la confirmación.");
     return enFila(async () => {
-      const libres = await horasLibres(b.fecha, +s.duracion, { solo: s.solo });
-      if (!libres.includes(b.hora)) return error(res, 409, "Esa hora se acaba de ocupar. Elige otra.");
+      const cupo = ((await horasDelDia(b.fecha, +s.duracion, { solo: s.solo })) || []).find((x) => x.libre && x.hora === b.hora);
+      if (!cupo) return error(res, 409, "Esa hora se acaba de ocupar. Elige otra.");
       const hoy = ahoraCL().fecha;
       const fin9 = digitos(tel).slice(-9);
       const prev = await q(`SELECT telefono, estado FROM reservas WHERE fecha >= $1`, [hoy]);
       const activas = prev.filter((r) => r.estado === "pendiente" && digitos(r.telefono).slice(-9) === fin9).length;
       if (activas >= (+cfg.maxPorTelefono || 2)) return error(res, 409, "Ya tienes reservas pendientes con este teléfono. Escríbenos para cambiarlas.");
-      const r = { id: codigo(), fecha: b.fecha, hora: b.hora, duracion: +s.duracion, servicio: s.nombre, precio: precioDe(cfg, s, b.fecha), nombre, telefono: tel, email, cliente_id: cli ? cli.id : null, estado: "pendiente", nota: "", origen: "web", creado: Date.now() };
+      const r = { id: codigo(), fecha: b.fecha, hora: b.hora, duracion: +s.duracion, servicio: s.nombre, precio: cupo.precio || precioDe(cfg, s, b.fecha), nombre, telefono: tel, email, cliente_id: cli ? cli.id : null, estado: "pendiente", nota: "", origen: cupo.sobrecupo ? "sobrecupo" : "web", creado: Date.now() };
       await q(`INSERT INTO reservas (id, fecha, hora, duracion, servicio, precio, nombre, telefono, email, cliente_id, estado, nota, origen, creado) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
         [r.id, r.fecha, r.hora, r.duracion, r.servicio, r.precio, r.nombre, r.telefono, r.email, r.cliente_id, r.estado, r.nota, r.origen, r.creado]);
       correosReserva(r, "nueva");
@@ -604,6 +617,8 @@ async function manejar(req, res) {
         nota: texto(b.nota, 300), origen: "panel", creado: Date.now(),
       };
       if (!esFecha(r.fecha) || !esHora(r.hora) || r.nombre.length < 1) return error(res, 400, "Falta nombre, día u hora.");
+      const cupo = ((await horasDelDia(r.fecha, r.duracion, { admin: true })) || []).find((x) => x.hora === r.hora);
+      if (cupo?.sobrecupo) r.origen = "sobrecupo";
       await q(`INSERT INTO reservas (id, fecha, hora, duracion, servicio, precio, nombre, telefono, email, estado, nota, origen, creado) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
         [r.id, r.fecha, r.hora, r.duracion, r.servicio, r.precio, r.nombre, r.telefono, r.email, r.estado, r.nota, r.origen, r.creado]);
       if (r.email && b.avisar) correosReserva(r, "nueva");
@@ -709,6 +724,12 @@ async function manejar(req, res) {
         n.especiales = b.especiales.slice(0, 100)
           .filter((e) => esFecha(e.fecha) && n.servicios.some((s) => s.id === e.servicio) && +e.precio > 0)
           .map((e) => ({ fecha: e.fecha, servicio: e.servicio, precio: Math.round(+e.precio), motivo: texto(e.motivo, 40) }));
+      }
+      if (Array.isArray(b.sobrecupos)) {
+        const vistos = new Set();
+        n.sobrecupos = b.sobrecupos.slice(0, 200)
+          .filter((e) => esFecha(e.fecha) && esHora(e.hora) && e.hora < "24:00" && !vistos.has(e.fecha + e.hora) && vistos.add(e.fecha + e.hora))
+          .map((e) => ({ fecha: e.fecha, hora: e.hora, precio: Math.max(0, Math.round(+e.precio || 0)) }));
       }
       if (b.horario) {
         n.horario = {};

@@ -2,7 +2,9 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<style>html{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%}</style>
+<script>["gesturestart","gesturechange"].forEach(e=>document.addEventListener(e,v=>v.preventDefault(),{passive:false}))</script>
 <title>True Barber · Reserva tu hora</title>
 <meta name="description" content="Reserva tu hora en True Barber en segundos: elige servicio, día y hora disponible.">
 <meta property="og:title" content="True Barber · Reserva tu hora">
@@ -403,15 +405,17 @@ async function pintarDias(){
 $("masDias").onclick=()=>{verDias+=8;pintarDias()};
 $("dias").onclick=e=>{const b=e.target.closest("[data-f]");if(!b)return;st.fecha=b.dataset.f;st.hora=null;ir(3)};
 
+let extras={}; // horas de sobrecupo del día elegido: hora -> precio (0 = normal)
 async function pintarHoras(){
  const s=serv();$("e3").innerHTML=`<b>${esc(s.nombre)}</b> · ${esc(nombreDia(st.fecha))} ${esc(fd(st.fecha,{day:"numeric",month:"short"}))} · ${desde(s.nombre)}${clp(precioDe(s,st.fecha))}${motivoDe(s,st.fecha)?" · "+esc(motivoDe(s,st.fecha)):""}`;
  const h=$("horas");h.innerHTML=`<div class="vacio">Buscando horas libres…</div>`;const id=++pedido;
  try{
   const d=await api(`/api/horas?fecha=${st.fecha}&servicio=${encodeURIComponent(st.servicio)}`);if(id!==pedido)return;
   const todas=d.todas||d.horas.map(x=>({hora:x,libre:true}));
+  extras={};todas.forEach(x=>{if(x.sobrecupo)extras[x.hora]=x.precio});
   let html="",fr="";
   for(const x of todas){const hh=+x.hora.slice(0,2),n=hh<13?"Mañana":hh<19?"Tarde":"Noche";if(n!==fr){fr=n;html+=`<div class="franja">${n}</div>`}
-   html+=x.libre?`<button class="hora" type="button" data-h="${x.hora}">${x.hora}</button>`:`<button class="hora" type="button" disabled aria-label="${x.hora} ocupada">${x.hora}<small>OCUPADA</small></button>`}
+   html+=x.libre?`<button class="hora" type="button" data-h="${x.hora}">${x.hora}${x.sobrecupo?`<small>SOBRECUPO${x.precio?" "+clp(x.precio):""}</small>`:""}</button>`:`<button class="hora" type="button" disabled aria-label="${x.hora} ocupada">${x.hora}<small>OCUPADA</small></button>`}
   if(!d.horas.length)html=`<div class="vacio" style="background:#3a1010;border-color:#7a1d1d"><b style="color:#ff8a80">Este día ya está lleno</b>Elige otro día.</div><button class="mas" data-ir="2" style="grid-column:1/-1">‹ Elegir otro día</button>`+html;
   h.innerHTML=html;
  }catch(e){if(id===pedido)h.innerHTML=`<div class="vacio"><b>Ups</b>${esc(e.message)}</div>`}
@@ -419,7 +423,7 @@ async function pintarHoras(){
 $("horas").onclick=e=>{const b=e.target.closest("[data-h]");if(!b)return;st.hora=b.dataset.h;ir(4);setTimeout(()=>{if(!$("nombre").value)$("nombre").focus()},400)};
 
 function filas(s,f,h,p=precioDe(s,f)){return`<div><span>Servicio</span><b>${esc(s.nombre)}</b></div><div><span>Día</span><b>${esc(nombreDia(f))}, ${esc(fd(f,{day:"numeric",month:"long"}))}</b></div><div><span>Hora</span><b>${esc(h)}</b></div>${motivoDe(s,f)?`<div><span>Motivo</span><b>${esc(motivoDe(s,f))}</b></div>`:""}<div class="tot"><span>Total</span><b>${desde(s.nombre)}${clp(p)}</b></div>`}
-function pintarResumen(){$("res4").innerHTML=filas(serv(),st.fecha,st.hora);$("err").textContent=""}
+function pintarResumen(){$("res4").innerHTML=filas(serv(),st.fecha,st.hora,extras[st.hora]||undefined);$("err").textContent=""}
 
 $("frm").addEventListener("submit",async e=>{
  e.preventDefault();$("err").textContent="";

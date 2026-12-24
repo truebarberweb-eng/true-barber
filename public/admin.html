@@ -2,7 +2,9 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<style>html{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%}</style>
+<script>["gesturestart","gesturechange"].forEach(e=>document.addEventListener(e,v=>v.preventDefault(),{passive:false}))</script>
 <title>True Barber · Panel</title>
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#0b0b0c">
@@ -291,6 +293,12 @@ label{display:grid;gap:4px;font-size:13px;color:var(--mut);font-weight:500}
   <button class="btn" id="addEsp" type="button" style="margin-top:12px;width:100%">+ Agregar precio especial</button>
  </div>
  <div class="card">
+  <h2>Horas sobrecupo</h2>
+  <p>Abre un cupo extra un día puntual, aunque a esa hora ya tengas a alguien. Tus clientes lo ven como SOBRECUPO. No aplica a ondulación ni visos.</p>
+  <div id="scs"></div>
+  <button class="btn" id="addSc" type="button" style="margin-top:12px;width:100%">+ Agregar sobrecupo</button>
+ </div>
+ <div class="card">
   <h2>Horario de atención</h2>
   <p>Almuerzo en formato 14:00-15:00 (déjalo vacío si no cierras).</p>
   <label>Horas fijas para reservar (separadas por coma)<input id="rFijas" placeholder="10:00, 11:00, 12:00, 16:00"></label>
@@ -421,7 +429,7 @@ async function cargar(){
  const d=parse(sel),ini=new Date(d);ini.setDate(d.getDate()-((d.getDay()+6)%7));
  const desde=ymd(ini),hasta=sumar(desde,13);
  const r=await api(`/api/admin/reservas?desde=${desde}&hasta=${hasta}`);hoy=r.hoy||hoy;
- const nuevas=r.reservas.filter(x=>!vistos.has(x.id)&&x.origen==="web");
+ const nuevas=r.reservas.filter(x=>!vistos.has(x.id)&&x.origen!=="panel");
  if(!primera&&nuevas.length)toast(nuevas.length===1?`Nueva reserva: ${nuevas[0].nombre} ${nuevas[0].hora}`:`${nuevas.length} reservas nuevas`);
  if(!primera)nuevas.forEach(x=>x._nueva=true);
  r.reservas.forEach(x=>{if(vistos.has(x.id)){const o=res.find(y=>y.id===x.id);if(o?._nueva)x._nueva=true}vistos.add(x.id)});
@@ -443,7 +451,7 @@ function tarjeta(c,conFecha){
  const msg=encodeURIComponent(`Hola ${c.nombre}! Te recordamos tu hora en True Barber el ${fd(c.fecha,{weekday:"long",day:"numeric",month:"long"})} a las ${c.hora} (${c.servicio}). ¡Te esperamos! 💈`);
  return`<article class="cita${c._nueva?" nueva":""}" data-e="${esc(c.estado)}">
  <div class="hh">${esc(c.hora)}<small>${conFecha?esc(fd(c.fecha,{day:"numeric",month:"short"})):c.duracion+" min"}</small></div>
- <div class="inf"><b>${esc(c.nombre)}${c.origen==="web"?'<span class="tag">WEB</span>':""}${c.estado==="cancelada"?'<span class="tag">CANCELADA</span>':""}</b>
+ <div class="inf"><b>${esc(c.nombre)}${c.origen==="web"?'<span class="tag">WEB</span>':c.origen==="sobrecupo"?'<span class="tag">SOBRECUPO</span>':""}${c.estado==="cancelada"?'<span class="tag">CANCELADA</span>':""}</b>
  <p>${esc(c.servicio)} · ${clp(c.precio)}${c.telefono?" · "+esc(c.telefono):""}${c.email?" · "+esc(c.email):""} · #${esc(c.id)}${c.cliente_id?' <span class="tag" style="background:#163a27;color:#8ee6b1">CUENTA</span>':""}</p>${c.nota?`<p class="nt">${esc(c.nota)}</p>`:""}
  <div class="acts">${c.estado==="cancelada"?"":EST.map(([k,t])=>`<button class="${c.estado===k?"on":""}" data-id="${esc(c.id)}" data-st="${k}">${t}</button>`).join("")}
  ${c.estado==="pendiente"||c.estado==="llego"?`<button class="anular" data-can="${esc(c.id)}">Cancelar</button>`:""}<button data-ed="${esc(c.id)}">Editar</button>${wa?`<a href="https://wa.me/${wa}?text=${msg}" target="_blank" rel="noopener">WhatsApp</a>`:""}</div></div></article>`;
@@ -465,13 +473,14 @@ $("lista").onclick=async e=>{
   try{const d=await api("/api/admin/reservas/"+can.dataset.can,{method:"PATCH",body:JSON.stringify({estado:"cancelada"})});await cargar();if(busq)$("buscar").dispatchEvent(new Event("input"));toast(d.avisado?"Cancelada. Enviando aviso al cliente":"Cancelada (sin aviso por correo)")}catch(err){can.disabled=false;toast(err.message)}}
  if(s){const c=res.find(x=>x.id===s.dataset.id)||{};const nuevo=c.estado===s.dataset.st?"pendiente":s.dataset.st;
   const cambio={estado:nuevo};
-  if(nuevo==="atendido"&&precioVariable(c.servicio)){const p=await pedirPrecio(c);if(p===null)return;cambio.precio=p}
+  if(nuevo==="atendido"&&precioVariable(c)){const p=await pedirPrecio(c);if(p===null)return;cambio.precio=p}
   try{const d=await api("/api/admin/reservas/"+s.dataset.id,{method:"PATCH",body:JSON.stringify(cambio)});const i=res.findIndex(x=>x.id===d.reserva.id);if(i>=0)res[i]={...d.reserva};busq?$("buscar").dispatchEvent(new Event("input")):pintar()}catch(err){toast(err.message)}}
  if(ed){let c=res.find(x=>x.id===ed.dataset.ed);if(!c&&busq){const d=await api("/api/admin/buscar?q="+ed.dataset.ed);c=d.reservas[0]}if(c)abrir(c)}
 };
 
-// Servicios de precio variable: ondulación, visos y los marcados como "Desde"
-const precioVariable=n=>/ondula|visos/i.test(n||"")||!!cfg?.servicios?.some(x=>x.desde&&x.nombre===n);
+// Al marcar "Atendido" se confirma el precio en: ondulación, visos, los "Desde", sobrecupos y fechas con precio especial
+const precioVariable=c=>{const n=c.servicio||"",s=cfg?.servicios?.find(x=>x.nombre===n);
+ return /ondula|visos/i.test(n)||!!s?.desde||c.origen==="sobrecupo"||!!(cfg?.especiales||[]).some(e=>e.fecha===c.fecha&&e.servicio===s?.id)};
 function pedirPrecio(c){
  return new Promise(listo=>{
   const d=$("dPre");$("pTit").textContent=c.servicio+" · "+c.nombre;$("pVal").value=c.precio||"";
@@ -583,6 +592,9 @@ $("fBl").addEventListener("submit",async e=>{
 // ---- Ajustes ----
 function filaSrv(s){return`<div class="srv" data-id="${esc(s.id||"")}"><label>Servicio<input class="sN" value="${esc(s.nombre)}" maxlength="60"></label><label>Precio $<input class="sP" type="number" min="0" step="500" value="${+s.precio||0}"></label><label>Minutos<input class="sD" type="number" min="5" step="5" value="${+s.duracion||30}"></label><button class="x" type="button" aria-label="Quitar servicio">×</button><label class="d chk"><input class="sDs" type="checkbox" ${s.desde?"checked":""}> Mostrar el precio como "Desde"</label><label class="d">Solo a las (opcional, vacío = todo el día)<input class="sH" type="time" step="900" value="${esc(s.solo||"")}"></label><label class="d">Descripción<input class="sDe" value="${esc(s.desc||"")}" maxlength="160"></label></div>`}
 function filaEsp(e){return`<div class="esp"><label>Fecha<input class="eF" type="date" value="${esc(e.fecha||"")}"></label><label>Servicio<select class="eS">${cfg.servicios.map(s=>`<option value="${esc(s.id)}" ${s.id===e.servicio?"selected":""}>${esc(s.nombre)}</option>`).join("")}</select></label><label>Precio $<input class="eP" type="number" min="0" step="500" value="${e.precio||""}"></label><label>Motivo (lo ven tus clientes)<input class="eM" maxlength="40" placeholder="Ej: Navidad" value="${esc(e.motivo||"")}"></label><button class="x" type="button" aria-label="Quitar precio especial" style="grid-column:1/-1">× Quitar</button></div>`}
+function filaSc(e){return`<div class="esp sc"><label>Fecha<input class="cF" type="date" value="${esc(e.fecha||"")}"></label><label>Hora<input class="cH" type="time" step="300" value="${esc(e.hora||"")}"></label><label style="grid-column:1/-1">Precio $ (vacío = el normal)<input class="cP" type="number" min="0" step="500" value="${e.precio||""}"></label><button class="x" type="button" aria-label="Quitar sobrecupo" style="grid-column:1/-1">× Quitar</button></div>`}
+$("addSc").onclick=()=>$("scs").insertAdjacentHTML("beforeend",filaSc({fecha:ymd(new Date())}));
+$("scs").onclick=e=>{const x=e.target.closest(".x");if(x)x.closest(".esp").remove()};
 $("addEsp").onclick=()=>$("esps").insertAdjacentHTML("beforeend",filaEsp({}));
 $("esps").onclick=e=>{const x=e.target.closest(".x");if(x)x.closest(".esp").remove()};
 const precioEn=(s,f)=>(cfg.especiales||[]).find(e=>e.fecha===f&&e.servicio===s.id)?.precio??s.precio;
@@ -598,6 +610,7 @@ async function ajustes(){
  const n=cfg.negocio||{};$("nNombre").value=n.nombre||"";$("nLema").value=n.lema||"";$("nWa").value=n.whatsapp||"";$("nIg").value=n.instagram||"";$("nDir").value=n.direccion||"";$("nMapa").value=n.mapa||"";$("nMail").value=n.email||"";
  $("srvs").innerHTML=cfg.servicios.map(filaSrv).join("");
  $("esps").innerHTML=(cfg.especiales||[]).filter(e=>e.fecha>=ymd(new Date())).map(filaEsp).join("");
+ $("scs").innerHTML=(cfg.sobrecupos||[]).filter(e=>e.fecha>=ymd(new Date())).map(filaSc).join("");
  $("hor").innerHTML=[1,2,3,4,5,6,0].map(d=>{const h=cfg.horario[d];return`<div class="hdia" data-d="${d}"><label class="chk"><input type="checkbox" class="hA" ${h?"checked":""}> ${DIAS[d]}</label><label>Abre<input type="time" class="hO" step="900" value="${h?.abre||"10:00"}"></label><label>Cierra<input type="time" class="hC" step="900" value="${h?.cierra||"20:00"}"></label><label>Almuerzo<input class="hL" placeholder="14:00-15:00" value="${esc(h?.almuerzo||"")}"></label></div>`}).join("");
  $("rFijas").value=cfg.horasFijas||"";$("rInt").value=cfg.intervalo;$("rAnt").value=cfg.anticipacion;$("rDias").value=cfg.diasAdelante;$("rMax").value=cfg.maxPorTelefono;
 }
@@ -607,10 +620,12 @@ $("copiar").onclick=async()=>{try{await navigator.clipboard.writeText($("lnk").v
 $("guardar").onclick=async()=>{
  $("aErr").textContent="";
  const servicios=[...document.querySelectorAll(".srv")].map(r=>({id:r.dataset.id||r.querySelector(".sN").value.toLowerCase().normalize("NFD").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,""),nombre:r.querySelector(".sN").value,precio:r.querySelector(".sP").value,duracion:r.querySelector(".sD").value,desc:r.querySelector(".sDe").value,solo:r.querySelector(".sH").value,desde:r.querySelector(".sDs").checked})).filter(s=>s.nombre.trim());
- const especiales=[...document.querySelectorAll(".esp")].map(r=>({fecha:r.querySelector(".eF").value,servicio:r.querySelector(".eS").value,precio:r.querySelector(".eP").value,motivo:r.querySelector(".eM").value.trim()}));
+ const especiales=[...document.querySelectorAll("#esps .esp")].map(r=>({fecha:r.querySelector(".eF").value,servicio:r.querySelector(".eS").value,precio:r.querySelector(".eP").value,motivo:r.querySelector(".eM").value.trim()}));
  if(especiales.some(e=>!e.fecha||!(+e.precio>0))){$("aErr").textContent="Completa la fecha y el precio de cada precio especial.";return}
+ const sobrecupos=[...document.querySelectorAll("#scs .sc")].map(r=>({fecha:r.querySelector(".cF").value,hora:r.querySelector(".cH").value,precio:r.querySelector(".cP").value}));
+ if(sobrecupos.some(e=>!e.fecha||!e.hora)){$("aErr").textContent="Completa la fecha y la hora de cada sobrecupo.";return}
  const horario={};document.querySelectorAll(".hdia").forEach(r=>{horario[r.dataset.d]=r.querySelector(".hA").checked?{abre:r.querySelector(".hO").value,cierra:r.querySelector(".hC").value,almuerzo:r.querySelector(".hL").value}:null});
- const b={negocio:{nombre:$("nNombre").value,lema:$("nLema").value,whatsapp:$("nWa").value.replace(/\D/g,""),instagram:$("nIg").value,direccion:$("nDir").value,mapa:$("nMapa").value.trim(),email:$("nMail").value.trim()},servicios,especiales,horario,horasFijas:$("rFijas").value,intervalo:$("rInt").value,anticipacion:$("rAnt").value,diasAdelante:$("rDias").value,maxPorTelefono:$("rMax").value};
+ const b={negocio:{nombre:$("nNombre").value,lema:$("nLema").value,whatsapp:$("nWa").value.replace(/\D/g,""),instagram:$("nIg").value,direccion:$("nDir").value,mapa:$("nMapa").value.trim(),email:$("nMail").value.trim()},servicios,especiales,sobrecupos,horario,horasFijas:$("rFijas").value,intervalo:$("rInt").value,anticipacion:$("rAnt").value,diasAdelante:$("rDias").value,maxPorTelefono:$("rMax").value};
  try{cfg=await api("/api/admin/ajustes",{method:"PUT",body:JSON.stringify(b)});ajustes();toast("Cambios guardados ✓")}catch(err){$("aErr").textContent=err.message}
 };
 
