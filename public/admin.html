@@ -116,6 +116,10 @@ label{display:grid;gap:4px;font-size:13px;color:var(--mut);font-weight:500}
 .tools input{flex:1;min-width:0}
 .scb{flex:none;height:46px;border-color:var(--red);color:var(--red2);padding:0 12px}
 .scdia{margin:-4px 0 12px}.scdia:empty{display:none}
+.sug{display:grid;gap:6px}.sug:empty{display:none}
+.sug button{display:flex;align-items:center;gap:10px;text-align:left;padding:8px 10px;border-radius:12px;border:1px solid var(--line);background:var(--card2)}
+.sug i{flex:none;width:36px;height:36px;border-radius:50%;background:var(--red);color:#fff;display:grid;place-items:center;font-style:normal;font-weight:700}
+.sug b{display:block;font-size:15px}.sug small{display:block;color:var(--mut);font-size:13px;word-break:break-all}
 .lista{display:grid;gap:10px;padding-bottom:110px}
 .cita{display:grid;grid-template-columns:70px minmax(0,1fr);gap:12px;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--mut);border-radius:16px;padding:12px}
 .cita[data-e=llego]{border-left-color:var(--warn)}.cita[data-e=atendido]{border-left-color:var(--ok)}
@@ -358,6 +362,7 @@ dialog h3{margin:0;font:400 22px 'Alfa Slab One',Georgia,serif;color:var(--red2)
   <label>Precio $ (vacío = el normal)<input id="xP" type="number" min="0" step="500"></label>
   <p style="margin:0;font-size:14px;color:var(--mut)">Si ya sabes quién es, anota sus datos y queda en tu agenda. Si los dejas vacíos, la hora se publica en la web y el cliente pone sus datos al reservar.</p>
   <div class="g2"><label>Nombre<input id="xN" maxlength="60" autocomplete="off"></label><label>Teléfono<input id="xT" type="tel" inputmode="tel" placeholder="+56 9 1234 5678"></label></div>
+  <div class="sug" id="xSug"></div>
   <p class="err" id="xErr"></p>
   <div class="btns"><button class="btn" id="xCan" type="button">Cerrar</button><button class="btn pri" type="submit">Activar</button></div>
  </form>
@@ -366,6 +371,7 @@ dialog h3{margin:0;font:400 22px 'Alfa Slab One',Georgia,serif;color:var(--red2)
  <form id="fR">
   <h3 id="dT">Nueva reserva</h3>
   <label>Cliente<input id="rN" required maxlength="60" autocomplete="off"></label>
+  <div class="sug" id="rSug"></div>
   <div class="g2"><label>Teléfono<input id="rT" type="tel" inputmode="tel" placeholder="+56 9 1234 5678"></label><label>Correo (opcional)<input id="rE" type="email" inputmode="email" placeholder="cliente@correo.cl"></label></div>
   <label class="chk" id="rAvWrap"><input id="rAv" type="checkbox"> Enviarle confirmación por correo</label>
   <label>Servicio<select id="rS"></select></label>
@@ -509,7 +515,7 @@ $("pCan").onclick=()=>$("dPre").close();
 
 // ---- Formulario de reserva ----
 function abrir(c){
- editId=c?.id||null;$("rErr").textContent="";$("dT").textContent=c?"Editar reserva":"Nueva reserva";$("rDel").hidden=!c;
+ editId=c?.id||null;$("rErr").textContent="";$("rSug").innerHTML="";cargarCuentas();$("dT").textContent=c?"Editar reserva":"Nueva reserva";$("rDel").hidden=!c;
  $("rS").innerHTML=(cfg?.servicios||[]).map(s=>`<option value="${esc(s.id)}">${esc(s.nombre)}</option>`).join("")+`<option value="_otro">Otro</option>`;
  const s=c?(cfg.servicios.find(x=>x.nombre===c.servicio)):cfg.servicios[0];
  $("rS").value=s?s.id:"_otro";$("rS").dataset.nombre=c?.servicio||"";
@@ -544,6 +550,24 @@ $("rDel").onclick=async()=>{
 };
 $("nueva").onclick=()=>abrir();
 
+// ---- Al escribir el nombre, sugiere las cuentas de clientes ----
+let cuentasL=[];
+const cargarCuentas=async()=>{try{cuentasL=(await api("/api/admin/clientes")).clientes}catch(e){}};
+const llano=t=>String(t||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim();
+function sugerir(campo,caja,alElegir){
+ let vistas=[];
+ $(campo).addEventListener("input",()=>{
+  alElegir(null);
+  const p=llano($(campo).value).split(/\s+/).filter(Boolean);
+  vistas=p.length?cuentasL.filter(c=>p.every(x=>llano(c.nombre).includes(x))).slice(0,5):[];
+  $(caja).innerHTML=vistas.map((c,i)=>`<button type="button" data-i="${i}"><i>${esc(c.nombre.charAt(0).toUpperCase())}</i><span><b>${esc(c.nombre)}</b><small>${esc(c.telefono)} · ${esc(c.email)}</small></span></button>`).join("");
+ });
+ $(caja).onclick=e=>{const b=e.target.closest("[data-i]");if(!b)return;const c=vistas[b.dataset.i];$(campo).value=c.nombre;$(caja).innerHTML="";alElegir(c)};
+}
+let correoSc="";
+sugerir("xN","xSug",c=>{correoSc=c?.email||"";if(c)$("xT").value=c.telefono});
+sugerir("rN","rSug",c=>{if(c){$("rT").value=c.telefono;$("rE").value=c.email}});
+
 // ---- Sobrecupo rápido desde la agenda ----
 const nomSrv=id=>cfg?.servicios?.find(s=>s.id===id)?.nombre||"Cualquiera";
 function pintarSc(){
@@ -556,7 +580,7 @@ async function guardarSc(cambiar){ // lee lo último guardado antes de escribir
 }
 $("scBtn").onclick=()=>{
  if(!cfg)return;
- $("fSc").reset();$("xErr").textContent="";$("xF").value=sel>=hoy?sel:hoy;
+ $("fSc").reset();$("xErr").textContent="";$("xSug").innerHTML="";correoSc="";cargarCuentas();$("xF").value=sel>=hoy?sel:hoy;
  $("xS").innerHTML=`<option value="">Cualquiera (menos ondulación y visos)</option>`+cfg.servicios.map(s=>`<option value="${esc(s.id)}">${esc(s.nombre)}</option>`).join("");
  $("dSc").showModal();
 };
@@ -570,7 +594,7 @@ $("fSc").addEventListener("submit",async e=>{
  if(nombre&&!s){$("xErr").textContent="Elige el servicio de esta persona.";return}
  try{
   if(nombre){
-   const d=await api("/api/admin/reservas",{method:"POST",body:JSON.stringify({sobrecupo:true,fecha,hora,nombre,telefono,servicio:s.nombre,duracion:s.duracion,precio:precio||precioEn(s,fecha)})});
+   const d=await api("/api/admin/reservas",{method:"POST",body:JSON.stringify({sobrecupo:true,fecha,hora,nombre,telefono,email:correoSc,servicio:s.nombre,duracion:s.duracion,precio:precio||precioEn(s,fecha)})});
    vistos.add(d.reserva.id);$("dSc").close();await cargar();toast("Sobrecupo anotado en tu agenda");
   }else{
    await guardarSc(l=>[...l.filter(x=>!(x.fecha===fecha&&x.hora===hora)),{fecha,hora,servicio,precio}]);
