@@ -113,7 +113,9 @@ label{display:grid;gap:4px;font-size:13px;color:var(--mut);font-weight:500}
 @media(max-width:520px){.sum{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .prog{height:6px;border-radius:6px;background:#222;overflow:hidden;margin:4px 0 14px}.prog i{display:block;height:100%;background:var(--ok);width:0;transition:width .3s}
 .tools{display:flex;gap:8px;margin-bottom:12px}
-.tools input{flex:1}
+.tools input{flex:1;min-width:0}
+.scb{flex:none;height:46px;border-color:var(--red);color:var(--red2);padding:0 12px}
+.scdia{margin:-4px 0 12px}.scdia:empty{display:none}
 .lista{display:grid;gap:10px;padding-bottom:110px}
 .cita{display:grid;grid-template-columns:70px minmax(0,1fr);gap:12px;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--mut);border-radius:16px;padding:12px}
 .cita[data-e=llego]{border-left-color:var(--warn)}.cita[data-e=atendido]{border-left-color:var(--ok)}
@@ -151,7 +153,8 @@ label{display:grid;gap:4px;font-size:13px;color:var(--mut);font-weight:500}
   <div><span>Estimado</span><strong id="sE">$0</strong></div>
  </div>
  <div class="prog"><i id="prog"></i></div>
- <div class="tools"><input id="buscar" type="search" placeholder="Buscar por nombre, teléfono o código" aria-label="Buscar"></div>
+ <div class="tools"><input id="buscar" type="search" placeholder="Buscar por nombre, teléfono o código" aria-label="Buscar"><button class="btn scb" id="scBtn" type="button">＋ Sobrecupo</button></div>
+ <div class="chips scdia" id="scDia"></div>
  <div class="card" id="avBanner" hidden style="display:flex;gap:10px;align-items:center;margin-bottom:12px"><span style="flex:1;font-size:15px">🔔 ¿Quieres que te llegue un aviso cuando alguien reserve?</span><button class="btn pri" id="avBan" type="button">Activar</button><button class="btn" id="avNo" type="button" aria-label="Ahora no">✕</button></div>
  <div class="lista" id="lista"></div>
 </main>
@@ -347,6 +350,18 @@ dialog h3{margin:0;font:400 22px 'Alfa Slab One',Georgia,serif;color:var(--red2)
   <div class="btns" style="margin-top:14px"><button class="btn" id="pCan" type="button">Cancelar</button><button class="btn pri" type="submit">Guardar</button></div>
  </form>
 </dialog>
+<dialog id="dSc">
+ <form id="fSc">
+  <h3>Activar sobrecupo</h3>
+  <div class="g2"><label>Fecha<input id="xF" type="date" required></label><label>Hora<input id="xH" type="time" step="300" required></label></div>
+  <label>Servicio<select id="xS"></select></label>
+  <label>Precio $ (vacío = el normal)<input id="xP" type="number" min="0" step="500"></label>
+  <p style="margin:0;font-size:14px;color:var(--mut)">Si ya sabes quién es, anota sus datos y queda en tu agenda. Si los dejas vacíos, la hora se publica en la web y el cliente pone sus datos al reservar.</p>
+  <div class="g2"><label>Nombre<input id="xN" maxlength="60" autocomplete="off"></label><label>Teléfono<input id="xT" type="tel" inputmode="tel" placeholder="+56 9 1234 5678"></label></div>
+  <p class="err" id="xErr"></p>
+  <div class="btns"><button class="btn" id="xCan" type="button">Cerrar</button><button class="btn pri" type="submit">Activar</button></div>
+ </form>
+</dialog>
 <dialog id="dlg">
  <form id="fR">
   <h3 id="dT">Nueva reserva</h3>
@@ -445,6 +460,7 @@ function pintar(desde){
  $("sC").textContent=act.length;$("sA").textContent=at.length;$("sCaja").textContent=clp(at.reduce((s,c)=>s+c.precio,0));$("sE").textContent=clp(act.reduce((s,c)=>s+c.precio,0));
  $("prog").style.width=act.length?at.length/act.length*100+"%":"0";
  if(!busq)lista(dia.sort((a,b)=>a.hora.localeCompare(b.hora)),false);
+ pintarSc();
 }
 function tarjeta(c,conFecha){
  const tel=String(c.telefono||"").replace(/\D/g,"");const wa=tel?(tel.length<=9?"56"+tel:tel):"";
@@ -527,6 +543,46 @@ $("rDel").onclick=async()=>{
  try{const d=await api("/api/admin/reservas/"+editId,{method:"DELETE"});$("dlg").close();await cargar();toast(d.avisado?"Reserva borrada. Enviando aviso al cliente":"Reserva borrada (sin aviso por correo)")}catch(err){$("rErr").textContent=err.message}
 };
 $("nueva").onclick=()=>abrir();
+
+// ---- Sobrecupo rápido desde la agenda ----
+const nomSrv=id=>cfg?.servicios?.find(s=>s.id===id)?.nombre||"Cualquiera";
+function pintarSc(){
+ const l=(cfg?.sobrecupos||[]).filter(e=>e.fecha===sel&&e.fecha>=hoy&&!res.some(c=>c.fecha===e.fecha&&c.hora===e.hora&&c.origen==="sobrecupo"&&["pendiente","llego","atendido"].includes(c.estado)));
+ $("scDia").innerHTML=l.map(e=>`<button type="button" data-q="${e.hora}">En la web: ${e.hora} · ${esc(nomSrv(e.servicio))} ✕</button>`).join("");
+}
+async function guardarSc(cambiar){ // lee lo último guardado antes de escribir
+ const c=await api("/api/admin/ajustes");
+ cfg=await api("/api/admin/ajustes",{method:"PUT",body:JSON.stringify({sobrecupos:cambiar(c.sobrecupos||[])})});pintarSc();
+}
+$("scBtn").onclick=()=>{
+ if(!cfg)return;
+ $("fSc").reset();$("xErr").textContent="";$("xF").value=sel>=hoy?sel:hoy;
+ $("xS").innerHTML=`<option value="">Cualquiera (menos ondulación y visos)</option>`+cfg.servicios.map(s=>`<option value="${esc(s.id)}">${esc(s.nombre)}</option>`).join("");
+ $("dSc").showModal();
+};
+$("xCan").onclick=()=>$("dSc").close();
+$("fSc").addEventListener("submit",async e=>{
+ e.preventDefault();$("xErr").textContent="";
+ const fecha=$("xF").value,hora=$("xH").value,servicio=$("xS").value,precio=$("xP").value,nombre=$("xN").value.trim(),telefono=$("xT").value.trim();
+ const s=cfg.servicios.find(x=>x.id===servicio);
+ if(!fecha||!hora){$("xErr").textContent="Falta la fecha o la hora.";return}
+ if(!nombre&&telefono){$("xErr").textContent="Falta el nombre.";return}
+ if(nombre&&!s){$("xErr").textContent="Elige el servicio de esta persona.";return}
+ try{
+  if(nombre){
+   const d=await api("/api/admin/reservas",{method:"POST",body:JSON.stringify({sobrecupo:true,fecha,hora,nombre,telefono,servicio:s.nombre,duracion:s.duracion,precio:precio||precioEn(s,fecha)})});
+   vistos.add(d.reserva.id);$("dSc").close();await cargar();toast("Sobrecupo anotado en tu agenda");
+  }else{
+   await guardarSc(l=>[...l.filter(x=>!(x.fecha===fecha&&x.hora===hora)),{fecha,hora,servicio,precio}]);
+   $("dSc").close();toast("Sobrecupo activado en la web ✓");
+  }
+ }catch(err){$("xErr").textContent=err.message}
+});
+$("scDia").onclick=async e=>{const b=e.target.closest("[data-q]");if(!b)return;
+ if(b.dataset.ok!=="1"){b.dataset.ok="1";b.textContent="¿Quitar? Tocar otra vez";return}
+ const f=sel,h=b.dataset.q;
+ try{await guardarSc(l=>l.filter(x=>!(x.fecha===f&&x.hora===h)));toast("Sobrecupo quitado")}catch(err){toast(err.message)}
+};
 
 // ---- Pestañas ----
 document.querySelector(".tabs").onclick=e=>{const b=e.target.closest("[data-t]");if(!b)return;

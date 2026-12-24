@@ -618,7 +618,7 @@ async function manejar(req, res) {
       };
       if (!esFecha(r.fecha) || !esHora(r.hora) || r.nombre.length < 1) return error(res, 400, "Falta nombre, día u hora.");
       const cupo = ((await horasDelDia(r.fecha, r.duracion, { admin: true })) || []).find((x) => x.hora === r.hora);
-      if (cupo?.sobrecupo) r.origen = "sobrecupo";
+      if (b.sobrecupo || cupo?.sobrecupo) r.origen = "sobrecupo";
       await q(`INSERT INTO reservas (id, fecha, hora, duracion, servicio, precio, nombre, telefono, email, estado, nota, origen, creado) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
         [r.id, r.fecha, r.hora, r.duracion, r.servicio, r.precio, r.nombre, r.telefono, r.email, r.estado, r.nota, r.origen, r.creado]);
       if (r.email && b.avisar) correosReserva(r, "nueva");
