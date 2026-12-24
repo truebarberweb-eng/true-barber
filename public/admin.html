@@ -220,6 +220,7 @@ label{display:grid;gap:4px;font-size:13px;color:var(--mut);font-weight:500}
   <div class="cmp" id="mCmp"></div>
   <div class="sub"><div><small>Ya generado (atendidos)</small><b id="mGen">$0</b></div><div><small>Por venir (reservas)</small><b id="mVen">$0</b></div></div>
  </div>
+ <div class="card"><h2>Generado por servicio</h2><div id="mServ"></div></div>
  <div class="kpis">
   <div><span>Reservas</span><b id="kR">0</b></div>
   <div><span>Atendidos</span><b id="kA">0</b></div>
@@ -230,7 +231,6 @@ label{display:grid;gap:4px;font-size:13px;color:var(--mut);font-weight:500}
  </div>
  <div class="card"><h2>Ingresos por día</h2><div class="graf" id="mGraf"></div><div class="gx" id="mGx"></div>
   <div class="ley"><span><i style="background:var(--ok)"></i>Atendido</span><span><i style="background:#5a5a62"></i>Reservado</span></div></div>
- <div class="card"><h2>Por servicio</h2><div id="mServ"></div></div>
  <div class="card"><h2>Clientes que más vienen</h2><div id="mTop"></div></div>
  <div class="card"><h2>Por día de la semana</h2><div id="mDow"></div></div>
 </section>
@@ -331,6 +331,14 @@ dialog h3{margin:0;font:400 22px 'Alfa Slab One',Georgia,serif;color:var(--red2)
 .btns button{flex:1}
 .btns .del{flex:none;color:#ff8a80}
 </style>
+<dialog id="dPre">
+ <form id="fPre">
+  <h3 style="margin:0 0 4px">Poner precio</h3>
+  <p id="pTit" style="margin:0 0 12px;color:var(--mut)"></p>
+  <label>Cuánto cobraste $<input id="pVal" type="number" inputmode="numeric" min="1" step="1" required></label>
+  <div class="btns" style="margin-top:14px"><button class="btn" id="pCan" type="button">Cancelar</button><button class="btn pri" type="submit">Guardar</button></div>
+ </form>
+</dialog>
 <dialog id="dlg">
  <form id="fR">
   <h3 id="dT">Nueva reserva</h3>
@@ -456,9 +464,23 @@ $("lista").onclick=async e=>{
   can.disabled=true;
   try{const d=await api("/api/admin/reservas/"+can.dataset.can,{method:"PATCH",body:JSON.stringify({estado:"cancelada"})});await cargar();if(busq)$("buscar").dispatchEvent(new Event("input"));toast(d.avisado?"Cancelada. Enviando aviso al cliente":"Cancelada (sin aviso por correo)")}catch(err){can.disabled=false;toast(err.message)}}
  if(s){const c=res.find(x=>x.id===s.dataset.id)||{};const nuevo=c.estado===s.dataset.st?"pendiente":s.dataset.st;
-  try{const d=await api("/api/admin/reservas/"+s.dataset.id,{method:"PATCH",body:JSON.stringify({estado:nuevo})});const i=res.findIndex(x=>x.id===d.reserva.id);if(i>=0)res[i]={...d.reserva};busq?$("buscar").dispatchEvent(new Event("input")):pintar()}catch(err){toast(err.message)}}
+  const cambio={estado:nuevo};
+  if(nuevo==="atendido"&&precioVariable(c.servicio)){const p=await pedirPrecio(c);if(p===null)return;cambio.precio=p}
+  try{const d=await api("/api/admin/reservas/"+s.dataset.id,{method:"PATCH",body:JSON.stringify(cambio)});const i=res.findIndex(x=>x.id===d.reserva.id);if(i>=0)res[i]={...d.reserva};busq?$("buscar").dispatchEvent(new Event("input")):pintar()}catch(err){toast(err.message)}}
  if(ed){let c=res.find(x=>x.id===ed.dataset.ed);if(!c&&busq){const d=await api("/api/admin/buscar?q="+ed.dataset.ed);c=d.reservas[0]}if(c)abrir(c)}
 };
+
+// Servicios de precio variable: ondulación, visos y los marcados como "Desde"
+const precioVariable=n=>/ondula|visos/i.test(n||"")||!!cfg?.servicios?.some(x=>x.desde&&x.nombre===n);
+function pedirPrecio(c){
+ return new Promise(listo=>{
+  const d=$("dPre");$("pTit").textContent=c.servicio+" · "+c.nombre;$("pVal").value=c.precio||"";
+  d.returnValue="";d.onclose=()=>listo(d.returnValue==="ok"?Math.round(+$("pVal").value):null);
+  d.showModal();$("pVal").select();
+ });
+}
+$("fPre").addEventListener("submit",e=>{e.preventDefault();if(+$("pVal").value>0)$("dPre").close("ok")});
+$("pCan").onclick=()=>$("dPre").close();
 
 // ---- Formulario de reserva ----
 function abrir(c){
@@ -532,9 +554,9 @@ async function mes(){
  $("mGraf").innerHTML=dia.map((d,i)=>{const f=`${y}-${String(m+1).padStart(2,"0")}-${String(i+1).padStart(2,"0")}`;
   return`<div class="${f===hoy?"hoy":""}" title="${i+1}: ${clp(d.a+d.p)}"><i class="p" style="height:${d.p/mx*100}%"></i><i style="height:${d.a/mx*100}%"></i></div>`}).join("");
  $("mGx").innerHTML=`<span>1</span><span>${Math.ceil(nd/2)}</span><span>${nd}</span>`;
- const ps=new Map();v.forEach(c=>{const o=ps.get(c.servicio)||{n:0,t:0};o.n++;o.t+=c.precio;ps.set(c.servicio,o)});
- const pss=[...ps].sort((a,b)=>b[1].t-a[1].t);
- $("mServ").innerHTML=pss.length?pss.map(([n,o])=>`<div class="fila"><b>${esc(n)}</b><b>${clp(o.t)}</b><div class="bar"><i style="width:${o.t/proy*100}%"></i></div><span>${o.n} reservas</span><span>${Math.round(o.t/proy*100)}%</span></div>`).join(""):`<p style="color:var(--mut);margin:0">Sin datos este mes.</p>`;
+ const ps=new Map();v.forEach(c=>{const o=ps.get(c.servicio)||{n:0,t:0,p:0};c.estado==="atendido"?(o.n++,o.t+=c.precio):o.p+=c.precio;ps.set(c.servicio,o)});
+ const pss=[...ps].sort((a,b)=>b[1].t-a[1].t||b[1].p-a[1].p);
+ $("mServ").innerHTML=pss.length?pss.map(([n,o])=>`<div class="fila"><b>${esc(n)}</b><b>${clp(o.t)}</b><div class="bar"><i style="width:${gen?o.t/gen*100:0}%"></i></div><span>${o.n} ${o.n===1?"atendido":"atendidos"}</span><span>${o.p?"Por venir "+clp(o.p):""}</span></div>`).join(""):`<p style="color:var(--mut);margin:0">Sin datos este mes.</p>`;
  const top=[...cli.values()].sort((a,b)=>b.v-a.v||b.t-a.t).slice(0,5);
  $("mTop").innerHTML=top.length?top.map((c,i)=>`<div class="top5"><em>${i+1}</em><div><b>${esc(c.n)}</b><small>${c.v} ${c.v===1?"visita":"visitas"}</small></div><b>${clp(c.t)}</b></div>`).join(""):`<p style="color:var(--mut);margin:0">Sin datos este mes.</p>`;
  const dw=Array.from({length:7},()=>({n:0,t:0}));v.forEach(c=>{const d=parse(c.fecha).getDay();dw[d].n++;dw[d].t+=c.precio});
