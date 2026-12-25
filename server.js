@@ -166,19 +166,23 @@ async function horasDelDia(fecha, duracion, { admin = false, excluir = null, sol
     // Las horas fijas (generales o de un servicio) se respetan tal cual: no dependen de apertura, cierre ni almuerzo
     const exacta = fijas.length || esHora(solo);
     if (!exacta && (t < ini || t + duracion > fin)) continue;
-    if (!admin && fecha === hoy.fecha && t < hoy.min + (+cfg.anticipacion || 0)) continue; // ya pasó
     if (!exacta && alm && t < alm[1] && t + duracion > alm[0]) continue; // almuerzo: no se muestra
-    out.push({ hora: toHora(t), libre: !ocupado.some(([a, b]) => t < b && t + duracion > a) });
+    // Las horas de hoy que ya pasaron (o sin la anticipación mínima) se muestran en rojo
+    const tarde = !admin && fecha === hoy.fecha && t < hoy.min + (+cfg.anticipacion || 0);
+    out.push({ hora: toHora(t), libre: !tarde && !ocupado.some(([a, b]) => t < b && t + duracion > a) });
   }
   // Sobrecupo: abre un cupo más a esa hora aunque esté ocupada, hasta que alguien lo tome
+  const tomados = res.filter((r) => r.origen === "sobrecupo" && r.id !== excluir && ACTIVOS.includes(r.estado));
   for (const e of extras) {
-    if (!admin && fecha === hoy.fecha && toMin(e.hora) <= hoy.min) continue;
-    if (res.some((r) => r.origen === "sobrecupo" && r.hora === e.hora && r.id !== excluir && ACTIVOS.includes(r.estado))) continue;
+    if (tomados.some((r) => r.hora === e.hora)) continue; // ya lo tomaron: queda en rojo (más abajo)
+    const pasado = !admin && fecha === hoy.fecha && toMin(e.hora) <= hoy.min;
     const i = out.findIndex((x) => x.hora === e.hora);
     if (i >= 0 && out[i].libre) continue; // la hora normal sigue libre: se ofrece primero esa
-    const x = { hora: e.hora, libre: true, sobrecupo: true, precio: e.precio || 0 };
+    const x = { hora: e.hora, libre: !pasado, sobrecupo: true, precio: e.precio || 0 };
     if (i >= 0) out[i] = x; else out.push(x);
   }
+  // Los sobrecupos ocupados no desaparecen
+  if (!esHora(solo)) for (const r of tomados) if (!out.some((x) => x.hora === r.hora)) out.push({ hora: r.hora, libre: false, sobrecupo: true });
   return out.sort((a, b) => a.hora.localeCompare(b.hora));
 }
 async function horasLibres(fecha, duracion, opts) {
@@ -706,6 +710,35 @@ async function manejar(req, res) {
       // Nunca se envía la contraseña (hash) ni los códigos de recuperación
       const r = await q(`SELECT nombre, email, telefono, creado FROM clientes ORDER BY creado DESC`);
       return enviar(res, 200, { clientes: r.map((c) => ({ ...c, creado: Number(c.creado) })) });
+    }
+
+    if (m === "GET" && ruta === "/api/admin/frecuentes") {
+      // Todos los clientes (con o sin cuenta), ordenados por las veces que han venido
+      const cuentas = await q(`SELECT nombre, email, telefono FROM clientes`);
+      const todas = await q(`SELECT nombre, telefono, email, fecha, estado, precio FROM reservas ORDER BY fecha, hora`);
+      const lista = [], porTel = new Map(), porCorreo = new Map(), porNombre = new Map();
+      const ficha = (p) => {
+        const tel = String(p.telefono || "").replace(/\D/g, "").slice(-8);
+        const correo = String(p.email || "").toLowerCase();
+        const nombre = String(p.nombre || "").trim().toLowerCase();
+        let c = (tel && porTel.get(tel)) || (correo && porCorreo.get(correo)) || (!tel && !correo && porNombre.get(nombre));
+        if (!c) lista.push((c = { nombre: p.nombre, telefono: p.telefono || "", visitas: 0, total: 0, ultima: "" }));
+        if (!c.telefono) c.telefono = p.telefono || "";
+        if (tel) porTel.set(tel, c);
+        if (correo) porCorreo.set(correo, c);
+        if (!porNombre.has(nombre)) porNombre.set(nombre, c);
+        return c;
+      };
+      cuentas.forEach(ficha);
+      for (const r of todas) {
+        const c = ficha(r);
+        if (r.estado !== "atendido" && r.estado !== "llego") continue;
+        c.visitas++;
+        c.total += Number(r.precio) || 0;
+        c.ultima = r.fecha;
+      }
+      lista.sort((a, b) => b.visitas - a.visitas || b.total - a.total || String(a.nombre).localeCompare(String(b.nombre)));
+      return enviar(res, 200, { clientes: lista });
     }
 
     if (m === "GET" && ruta === "/api/admin/ajustes") return enviar(res, 200, cfg);

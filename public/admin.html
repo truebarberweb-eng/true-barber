@@ -115,6 +115,10 @@ label{display:grid;gap:4px;font-size:13px;color:var(--mut);font-weight:500}
 .tools{display:flex;gap:8px;margin-bottom:12px}
 .tools input{flex:1;min-width:0}
 .scb{flex:none;height:46px;border-color:var(--red);color:var(--red2);padding:0 12px}
+.cli{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+.cli i{flex:none;width:30px;height:30px;border-radius:50%;background:var(--card2);display:grid;place-items:center;font-style:normal;font-weight:700;font-size:14px}
+.cli span{flex:1;min-width:0}.cli b{display:block}.cli small{display:block;color:var(--mut);font-size:13px;font-weight:400}
+.cli em{font-style:normal;font-weight:700;text-align:right;white-space:nowrap}
 .scdia{margin:-4px 0 12px}.scdia:empty{display:none}
 .sug{display:grid;gap:6px}.sug:empty{display:none}
 .sug button{display:flex;align-items:center;gap:10px;text-align:left;padding:8px 10px;border-radius:12px;border:1px solid var(--line);background:var(--card2)}
@@ -230,6 +234,7 @@ label{display:grid;gap:4px;font-size:13px;color:var(--mut);font-weight:500}
   <div class="sub"><div><small>Ya generado (atendidos)</small><b id="mGen">$0</b></div><div><small>Por venir (reservas)</small><b id="mVen">$0</b></div></div>
  </div>
  <div class="card"><h2>Generado por servicio</h2><div id="mServ"></div></div>
+ <div class="card"><h2>Clientes que más vienen</h2><p style="margin:-4px 0 6px;font-size:14px;color:var(--mut)">De todos los meses. Cuenta las veces que marcaste Llegó o Atendido.</p><div id="mCli"></div></div>
  <div class="kpis">
   <div><span>Reservas</span><b id="kR">0</b></div>
   <div><span>Atendidos</span><b id="kA">0</b></div>
@@ -619,7 +624,13 @@ let mesSel=null;
 const finMes=(y,m)=>new Date(y,m+1,0).getDate();
 const rangoMes=(y,m)=>[`${y}-${String(m+1).padStart(2,"0")}-01`,`${y}-${String(m+1).padStart(2,"0")}-${finMes(y,m)}`];
 const VALE=c=>["pendiente","llego","atendido"].includes(c.estado);
+async function frecuentes(){
+ try{const{clientes}=await api("/api/admin/frecuentes");
+  $("mCli").innerHTML=clientes.length?clientes.map((c,i)=>`<div class="cli"><i>${i+1}</i><span><b>${esc(c.nombre)}</b><small>${esc(c.telefono)}${c.ultima?` · última: ${c.ultima.split("-").reverse().join("-")}`:""}</small></span><em>${c.visitas} ${c.visitas===1?"visita":"visitas"}<small>$${c.total.toLocaleString("es-CL")}</small></em></div>`).join(""):"<p>Todavía no hay clientes.</p>";
+ }catch(e){$("mCli").textContent=e.message}
+}
 async function mes(){
+ frecuentes();
  if(!mesSel){const d=parse(hoy);mesSel=[d.getFullYear(),d.getMonth()]}
  const[y,m]=mesSel,[a,z]=rangoMes(y,m),pm=m?[y,m-1]:[y-1,11],[pa,pz]=rangoMes(...pm);
  {const t=new Date(y,m,1).toLocaleDateString("es-CL",{month:"long",year:"numeric"});$("mTit").textContent=t.charAt(0).toUpperCase()+t.slice(1)}

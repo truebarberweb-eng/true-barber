@@ -420,7 +420,7 @@ async function pintarHoras(){
   let html="",fr="";
   for(const x of todas){const hh=+x.hora.slice(0,2),n=hh<13?"Mañana":hh<19?"Tarde":"Noche";if(n!==fr){fr=n;html+=`<div class="franja">${n}</div>`}
    html+=x.libre?`<button class="hora" type="button" data-h="${x.hora}">${x.hora}${x.sobrecupo?`<small>SOBRECUPO${x.precio?" "+clp(x.precio):""}</small>`:""}</button>`:`<button class="hora" type="button" disabled aria-label="${x.hora} ocupada">${x.hora}<small>OCUPADA</small></button>`}
-  if(!d.horas.length)html=`<div class="vacio" style="background:#3a1010;border-color:#7a1d1d"><b style="color:#ff8a80">Este día ya está lleno</b>Elige otro día.</div><button class="mas" data-ir="2" style="grid-column:1/-1">‹ Elegir otro día</button>`+html;
+  if(!todas.length)html=`<div class="vacio" style="background:#3a1010;border-color:#7a1d1d"><b style="color:#ff8a80">Este día ya está lleno</b>Elige otro día.</div><button class="mas" data-ir="2" style="grid-column:1/-1">‹ Elegir otro día</button>`+html;
   h.innerHTML=html;
  }catch(e){if(id===pedido)h.innerHTML=`<div class="vacio"><b>Ups</b>${esc(e.message)}</div>`}
 }
