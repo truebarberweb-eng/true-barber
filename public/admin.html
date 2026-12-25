@@ -342,6 +342,8 @@ label{display:grid;gap:4px;font-size:13px;color:var(--mut);font-weight:500}
 dialog{width:min(560px,100%);max-height:92vh;border:1px solid var(--line);border-radius:22px 22px 0 0;background:#141416;color:var(--ink);padding:0;margin:auto auto 0}
 @media(min-width:620px){dialog{border-radius:22px;margin:auto}}
 dialog::backdrop{background:#000b}
+/* El precio sale fijo arriba, así el teclado del celular no lo tapa */
+#dPre{position:fixed;inset:calc(env(safe-area-inset-top) + 12px) 12px auto;width:auto;max-width:460px;margin:0 auto;border-radius:22px;overflow:hidden;touch-action:none;overscroll-behavior:none}
 dialog form{padding:20px;display:grid;gap:12px}
 dialog h3{margin:0;font:400 22px 'Alfa Slab One',Georgia,serif;color:var(--red2)}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
@@ -512,7 +514,13 @@ const precioVariable=c=>{const n=c.servicio||"",s=cfg?.servicios?.find(x=>x.nomb
 function pedirPrecio(c){
  return new Promise(listo=>{
   const d=$("dPre");$("pTit").textContent=c.servicio+" · "+c.nombre;$("pVal").value=c.precio||"";
-  d.returnValue="";d.onclose=()=>listo(d.returnValue==="ok"?Math.round(+$("pVal").value):null);
+  // Deja la página quieta mientras el precio está abierto
+  const y=scrollY,quieta=e=>e.preventDefault();
+  Object.assign(document.body.style,{position:"fixed",top:-y+"px",left:"0",right:"0"});
+  document.addEventListener("touchmove",quieta,{passive:false});
+  d.returnValue="";d.onclose=()=>{document.removeEventListener("touchmove",quieta);
+   Object.assign(document.body.style,{position:"",top:"",left:"",right:""});scrollTo(0,y);
+   listo(d.returnValue==="ok"?Math.round(+$("pVal").value):null)};
   d.showModal();$("pVal").select();
  });
 }
