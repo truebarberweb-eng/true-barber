@@ -119,6 +119,11 @@ label{display:grid;gap:4px;font-size:13px;color:var(--mut);font-weight:500}
 .cli i{flex:none;width:30px;height:30px;border-radius:50%;background:var(--card2);display:grid;place-items:center;font-style:normal;font-weight:700;font-size:14px}
 .cli span{flex:1;min-width:0}.cli b{display:block}.cli small{display:block;color:var(--mut);font-size:13px;font-weight:400}
 .cli em{font-style:normal;font-weight:700;text-align:right;white-space:nowrap}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.seg button,.hchips button{height:46px;border-radius:12px;border:1px solid var(--line);background:var(--card2);font-weight:700}
+.seg button.on,.hchips button.on{background:var(--red);border-color:var(--red);color:#fff}
+#bHoras[hidden]{display:none!important}
+.hchips{display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:8px}.hchips:empty{display:none}
 .scdia{margin:-4px 0 12px}.scdia:empty{display:none}
 .sug{display:grid;gap:6px}.sug:empty{display:none}
 .sug button{display:flex;align-items:center;gap:10px;text-align:left;padding:8px 10px;border-radius:12px;border:1px solid var(--line);background:var(--card2)}
@@ -255,8 +260,13 @@ label{display:grid;gap:4px;font-size:13px;color:var(--mut);font-weight:500}
   <p>Para vacaciones, trámites o un día libre: esas horas no aparecen en la página.</p>
   <form id="fBl" style="display:grid;gap:10px">
    <div class="g2"><label>Desde el día<input id="bF" type="date" required></label><label>Hasta el día<input id="bF2" type="date"></label></div>
-   <label class="chk"><input id="bTodo" type="checkbox" checked> Todo el día</label>
-   <div class="g2" id="bHoras" hidden><label>Desde<input id="bD" type="time" step="900"></label><label>Hasta<input id="bH" type="time" step="900"></label></div>
+   <div class="seg"><button type="button" id="bSegD" class="on">Todo el día</button><button type="button" id="bSegH">Solo algunas horas</button></div>
+   <input id="bTodo" type="checkbox" checked hidden>
+   <div id="bHoras" hidden style="display:grid;gap:10px">
+    <div class="hchips" id="bChips"></div>
+    <p style="margin:0;font-size:14px;color:var(--mut)">Toca las horas que quieres bloquear, o escribe un rango:</p>
+    <div class="g2"><label>Desde<input id="bD" type="time" step="900"></label><label>Hasta<input id="bH" type="time" step="900"></label></div>
+   </div>
    <label>Motivo (opcional)<input id="bM" maxlength="80" placeholder="Ej: vacaciones"></label>
    <p class="err" id="bErr"></p>
    <button class="btn pri" type="submit">Bloquear</button>
@@ -675,8 +685,17 @@ $("mPrev").onclick=()=>{let[y,m]=mesSel;m--;if(m<0){m=11;y--}mesSel=[y,m];mes()}
 $("mNext").onclick=()=>{let[y,m]=mesSel;m++;if(m>11){m=0;y++}mesSel=[y,m];mes()};
 
 // ---- Bloqueos ----
-$("bTodo").onchange=()=>$("bHoras").hidden=$("bTodo").checked;
+// Elegir horas sueltas para bloquear
+const marcadas=new Set();
+const min=h=>+h.slice(0,2)*60+ +h.slice(3);
+const hhmm=m=>String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0");
+const horasFijasL=()=>[...new Set(String(cfg?.horasFijas||"").split(/[,;\s]+/).filter(h=>/^\d{1,2}:\d{2}$/.test(h)).map(h=>h.padStart(5,"0")))].sort();
+function pintarHorasBl(){$("bChips").innerHTML=horasFijasL().map(h=>`<button type="button" data-h="${h}" class="${marcadas.has(h)?"on":""}">${h}</button>`).join("")}
+function modoBl(todo){$("bTodo").checked=todo;$("bHoras").hidden=todo;$("bSegD").classList.toggle("on",todo);$("bSegH").classList.toggle("on",!todo);marcadas.clear();pintarHorasBl()}
+$("bSegD").onclick=()=>modoBl(true);$("bSegH").onclick=()=>modoBl(false);
+$("bChips").onclick=e=>{const b=e.target.closest("[data-h]");if(!b)return;const h=b.dataset.h;marcadas.has(h)?marcadas.delete(h):marcadas.add(h);b.classList.toggle("on")};
 async function bloqueos(){
+ pintarHorasBl();
  try{const d=await api("/api/admin/bloqueos");
   $("bLista").innerHTML=d.bloqueos.length?d.bloqueos.map(b=>`<div class="item"><div><b style="text-transform:capitalize">${esc(fd(b.fecha,{weekday:"long",day:"numeric",month:"short"}))}</b><br><span>${b.desde?esc(b.desde+" – "+b.hasta):"Todo el día"}${b.motivo?" · "+esc(b.motivo):""}</span></div><button data-b="${esc(b.id)}">Quitar</button></div>`).join(""):`<p style="color:var(--mut);margin:0">No hay bloqueos.</p>`}
  catch(e){toast(e.message)}
@@ -684,8 +703,18 @@ async function bloqueos(){
 $("bLista").onclick=async e=>{const b=e.target.closest("[data-b]");if(!b)return;try{await api("/api/admin/bloqueos/"+b.dataset.b,{method:"DELETE"});bloqueos();toast("Bloqueo quitado")}catch(err){toast(err.message)}};
 $("fBl").addEventListener("submit",async e=>{
  e.preventDefault();$("bErr").textContent="";
- const b={fecha:$("bF").value,hastaFecha:$("bF2").value,motivo:$("bM").value};if(!$("bTodo").checked){b.desde=$("bD").value;b.hasta=$("bH").value}
- try{const d=await api("/api/admin/bloqueos",{method:"POST",body:JSON.stringify(b)});toast(d.dias>1?`${d.dias} días bloqueados`:"Bloqueado");$("bM").value="";$("bF2").value="";bloqueos()}catch(err){$("bErr").textContent=err.message}
+ const base={fecha:$("bF").value,hastaFecha:$("bF2").value,motivo:$("bM").value};
+ let envios=[base];
+ if(!$("bTodo").checked){
+  const todas=horasFijasL();
+  // Cada hora tocada bloquea hasta 1 hora (o hasta la siguiente, si viene antes)
+  envios=[...marcadas].sort().map(h=>{const sig=todas.find(x=>x>h);return{...base,desde:h,hasta:hhmm(Math.min(min(h)+60,sig?min(sig):1439))}});
+  if($("bD").value||$("bH").value)envios.push({...base,desde:$("bD").value,hasta:$("bH").value});
+  if(!envios.length){$("bErr").textContent="Toca una hora o escribe un rango.";return}
+ }
+ try{let d;for(const x of envios)d=await api("/api/admin/bloqueos",{method:"POST",body:JSON.stringify(x)});
+  toast($("bTodo").checked?(d.dias>1?`${d.dias} días bloqueados`:"Día bloqueado"):"Horas bloqueadas");
+  $("bM").value="";$("bF2").value="";$("bD").value="";$("bH").value="";marcadas.clear();pintarHorasBl();bloqueos()}catch(err){$("bErr").textContent=err.message;bloqueos()}
 });
 
 // ---- Ajustes ----
