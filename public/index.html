@@ -21,6 +21,9 @@
 <link rel="apple-touch-icon" href="/icono-app.png?v=2">
 <meta name="apple-mobile-web-app-title" content="True Barber">
 <meta name="application-name" content="True Barber">
+<link rel="manifest" href="/manifest-cliente.json">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -116,6 +119,8 @@ label{display:block;font-weight:600;font-size:16px;margin:0 0 8px}
 .btn{width:100%;height:64px;border:0;border-radius:18px;background:var(--red);color:#fff;font-weight:700;font-size:20px;box-shadow:0 10px 30px #d42a2a55}
 .btn:disabled{opacity:.6;cursor:wait}
 .btn2{display:flex;align-items:center;justify-content:center;width:100%;height:56px;margin-top:10px;border-radius:16px;border:1px solid var(--line);background:var(--card);color:var(--ink);text-decoration:none;font-weight:600;font-size:17px}
+.avisos{background:var(--card);border:1px solid var(--red);border-radius:16px;padding:14px 16px;margin:0 0 18px;text-align:center}
+.avisos p{margin:0;font-size:15px}.avisos .btn2{background:var(--red);border-color:var(--red);color:#fff;height:48px}
 .err{color:#ff8a80;margin:0 0 14px;font-size:16px;font-weight:500}
 .err:empty{display:none}
 .ok{text-align:center}
@@ -145,6 +150,7 @@ label{display:block;font-weight:600;font-size:16px;margin:0 0 8px}
 .mr button{margin-top:12px;width:100%;height:48px;border-radius:14px;border:1px solid #5a2020;background:#2a1212;color:#ffb4ab;font-weight:700;font-size:16px}
 </style>
 <main class="wrap" id="app">
+ <div class="avisos" id="avisos" hidden><p id="avP"></p><button class="btn2" id="avBtn" type="button">🔔 Activar avisos</button></div>
  <!-- Paso 1 -->
  <section id="s1">
   <div class="top"><small>Paso 1 de 4</small></div>
@@ -347,8 +353,8 @@ async function api(url,opt={}){
  if(!r.ok)throw new Error(d.error||"No se pudo conectar. Intenta de nuevo.");return d;
 }
 const post=(url,body)=>api(url,{method:"POST",body:JSON.stringify(body)});
-function sesion(d){tokC=d.token;yo=d.cliente;try{localStorage.setItem("tb_cli",tokC);localStorage.setItem("tb_yo",JSON.stringify(yo))}catch(e){}pintarYo()}
-function cerrarSesion(){fetch("/api/cuenta/salir",{method:"POST"}).catch(()=>{});tokC="";yo=null;try{localStorage.removeItem("tb_cli");localStorage.removeItem("tb_yo")}catch(e){}pintarYo()}
+function sesion(d){tokC=d.token;yo=d.cliente;try{localStorage.setItem("tb_cli",tokC);localStorage.setItem("tb_yo",JSON.stringify(yo))}catch(e){}pintarYo();registrarAvisos().catch(()=>{})}
+function cerrarSesion(){quitarAvisos().catch(()=>{});fetch("/api/cuenta/salir",{method:"POST"}).catch(()=>{});tokC="";yo=null;try{localStorage.removeItem("tb_cli");localStorage.removeItem("tb_yo")}catch(e){}pintarYo()}
 const ini=n=>String(n||"?").trim().charAt(0).toUpperCase();
 function pintarYo(){
  $("btnCuenta").textContent=yo?"Hola, "+yo.nombre.split(" ")[0]:"Ingresar";
@@ -374,6 +380,7 @@ function nombreDia(f){if(f===info.hoy)return"Hoy";const[y,m,d]=info.hoy.split("-
 function ir(n){
  if(n!==8)vista=n;
  for(let i=1;i<=8;i++)$("s"+i).hidden=i!==n;
+ pintarAvisos().catch(()=>{});
  document.querySelector("footer").hidden=n!==1; // ubicación y enlaces solo en la pantalla inicial
  document.querySelectorAll(".pasos i").forEach((x,i)=>x.classList.toggle("on",n<=4?i<n:n===5));
  if(n===7)pintarMis();
@@ -450,8 +457,42 @@ $("frm").addEventListener("submit",async e=>{
 });
 function alertaHora(){diasEstado=null;ir(3);$("e3").innerHTML=`<b style="color:#ff8a80">Alguien tomó esa hora recién.</b> Elige otra, por favor.`}
 
+// ---- Avisos en el celular del cliente ----
+const hayPush="serviceWorker" in navigator&&"PushManager" in window&&"Notification" in window;
+const esIOS=/iphone|ipad|ipod/i.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+const comoApp=matchMedia("(display-mode: standalone)").matches||navigator.standalone===true;
+const enviarJson=(u,b)=>api(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});
+async function miSub(){if(!hayPush)return null;const w=await navigator.serviceWorker.getRegistration("/");return w?w.pushManager.getSubscription():null}
+async function registrarAvisos(confirmar){
+ const sub=await miSub(),mia=misLocal()[0];
+ if(!sub||(!yo&&!mia))return false;
+ await enviarJson("/api/avisos",{sub:sub.toJSON(),codigo:mia?.codigo,telefono:mia?.telefono,confirmar:!!confirmar});return true;
+}
+async function quitarAvisos(){const sub=await miSub();if(sub)await enviarJson("/api/avisos/borrar",{endpoint:sub.endpoint})}
+async function pintarAvisos(){
+ const c=$("avisos"),final=!$("s5").hidden,en=final||!$("s1").hidden||!$("s7").hidden;
+ // En iPhone los avisos solo existen con la web agregada a la pantalla de inicio
+ const instalar=!hayPush&&esIOS&&!comoApp&&final;
+ if(!en||(!instalar&&(!hayPush||!(comoApp||final)||Notification.permission==="denied"||await miSub()))){c.hidden=true;return}
+ $("avBtn").hidden=instalar;
+ $("avP").textContent=instalar?"¿Quieres avisos de tu hora? Agrega True Barber a tu pantalla de inicio (Compartir → Agregar a inicio), ábrela desde ahí e inicia sesión.":"Recibe un aviso de tu hora y cuando te toque volver.";
+ c.hidden=false;
+}
+$("avBtn").onclick=async()=>{
+ try{
+  if(await Notification.requestPermission()!=="granted"){$("avP").textContent="Para recibir avisos tienes que permitir las notificaciones.";return}
+  await navigator.serviceWorker.register("/sw.js");const w=await navigator.serviceWorker.ready;
+  const {clave}=await api("/api/avisos/clave");if(!clave)throw new Error("Los avisos no están disponibles ahora.");
+  const p="=".repeat((4-clave.length%4)%4),k=Uint8Array.from([...atob((clave+p).replace(/-/g,"+").replace(/_/g,"/"))].map(x=>x.charCodeAt(0)));
+  await w.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:k});
+  const ya=await registrarAvisos(true);
+  $("avBtn").hidden=true;$("avP").textContent=ya?"✓ Avisos activados":"✓ Avisos activados. Te avisaremos desde tu próxima reserva.";
+ }catch(e){$("avP").textContent="No se pudieron activar: "+e.message}
+};
+
 function listo(r){
  const s=serv();$("res5").innerHTML=filas(s,r.fecha,r.hora,r.precio);$("cod").textContent=r.id;guardarMia(r.id,r.telefono);
+ registrarAvisos().catch(()=>{});
  $("okMail").textContent=r.email?"Te enviamos la confirmación a "+r.email+".":"Tu hora quedó reservada.";
  const n=info.negocio;
  const wa=(n.whatsapp||"").replace(/\D/g,"");$("wa").hidden=!wa;
@@ -538,6 +579,7 @@ function pintarNegocio(){
 try{$("nombre").value=localStorage.getItem("tb_nombre")||"";$("telefono").value=localStorage.getItem("tb_tel")||"";$("email").value=localStorage.getItem("tb_email")||""}catch(e){}
 pintarYo();ir(1);
 api("/api/cuenta").then(sesion).catch(()=>{}); // recupera y renueva la sesión guardada
+registrarAvisos().catch(()=>{});
 api("/api/info").then(d=>{info=d;pintarNegocio();pintarServicios()}).catch(e=>{$("servs").innerHTML=`<div class="vacio"><b>Ups</b>${esc(e.message)}</div>`});
 }
 </script>

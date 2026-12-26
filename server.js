@@ -45,6 +45,8 @@ async function initDb() {
     try { await q(`ALTER TABLE reservas ADD COLUMN ${col}`); } catch { /* ya existe */ }
   }
   await q(`CREATE TABLE IF NOT EXISTS avisos (endpoint TEXT PRIMARY KEY, datos TEXT NOT NULL, creado BIGINT NOT NULL)`);
+  // Celulares de clientes que activaron los avisos en la web
+  await q(`CREATE TABLE IF NOT EXISTS avisos_cliente (endpoint TEXT PRIMARY KEY, datos TEXT NOT NULL, email TEXT NOT NULL DEFAULT '', telefono TEXT NOT NULL DEFAULT '', creado BIGINT NOT NULL)`);
   await q(`CREATE TABLE IF NOT EXISTS recordatorios (clave TEXT PRIMARY KEY, creado BIGINT NOT NULL)`);
   await q(`CREATE TABLE IF NOT EXISTS bloqueos (
     id TEXT PRIMARY KEY, fecha TEXT NOT NULL, desde TEXT, hasta TEXT, motivo TEXT NOT NULL DEFAULT '')`);
@@ -357,11 +359,35 @@ async function avisarAnfitrion(titulo, cuerpo) {
   return { total: subs.length, enviados, error };
 }
 
+// ---------- Notificaciones al celular del cliente ----------
+const fin8 = (t) => String(t || "").replace(/\D/g, "").slice(-8);
+async function equiposDe(r) {
+  const email = String(r.email || "").toLowerCase(), tel = fin8(r.telefono);
+  return q(`SELECT endpoint, datos FROM avisos_cliente WHERE (email <> '' AND email = $1) OR (telefono <> '' AND telefono = $2)`, [email, tel]);
+}
+async function enviarAviso(s, titulo, cuerpo) {
+  if (!webpush || !clavesPush) return;
+  try {
+    await webpush.sendNotification(JSON.parse(s.datos), JSON.stringify({ titulo, cuerpo, url: "/" }), { TTL: 6 * 3600, urgency: "high" });
+  } catch (e) {
+    console.error("No se pudo enviar aviso a cliente:", e.statusCode || "", e.body || e.message);
+    if (e.statusCode === 404 || e.statusCode === 410) await q(`DELETE FROM avisos_cliente WHERE endpoint = $1`, [s.endpoint]);
+  }
+}
+async function avisarCliente(r, titulo, cuerpo) {
+  try { await Promise.all((await equiposDe(r)).map((s) => enviarAviso(s, titulo, cuerpo))); }
+  catch (e) { console.error("Aviso a cliente", e); }
+}
+const textoHora = (r) => `${r.servicio} · ${fechaLarga(r.fecha)} a las ${r.hora}`;
+const esFutura = (r) => { const h = ahoraCL(); return r.fecha > h.fecha || (r.fecha === h.fecha && toMin(r.hora) > h.min); };
+
 async function correosReserva(r, tipo) {
   const corto = `${fechaLarga(r.fecha)} · ${r.hora}`;
   const sc = r.origen === "sobrecupo";
   if (tipo === "nueva") avisarAnfitrion(`${sc ? "Nuevo sobrecupo" : "Nueva reserva"}: ${r.nombre}`, `${r.servicio} · ${corto}`);
   if (tipo === "cancelada") avisarAnfitrion(`Canceló: ${r.nombre}`, `${r.servicio} · ${corto}`);
+  if (tipo === "nueva") avisarCliente(r, "Hora agendada ✅", textoHora(r));
+  if (tipo === "cancelada") avisarCliente(r, "Hora cancelada", textoHora(r));
   const cfg = await getConfig(), n = cfg.negocio;
   if (tipo === "nueva") {
     enviarCorreo(r.email, `${sc ? "Sobrecupo reservado" : "Hora reservada"}: ${fechaLarga(r.fecha)} a las ${r.hora}`,
@@ -376,6 +402,7 @@ async function correosReserva(r, tipo) {
 // Cancelación hecha desde el panel: avisa solo si era una hora pendiente que aún no pasaba
 function avisarCancelacionPanel(r, negocio) {
   const hoy = ahoraCL();
+  if (r && ["pendiente", "llego"].includes(r.estado) && esFutura(r)) avisarCliente(r, "La barbería canceló tu hora", textoHora(r));
   const avisar = !!r && ["pendiente", "llego"].includes(r.estado) && esEmail(r.email) && (r.fecha > hoy.fecha || (r.fecha === hoy.fecha && toMin(r.hora) > hoy.min));
   if (avisar) enviarCorreo(r.email, `Reserva cancelada: ${fechaLarga(r.fecha)} ${r.hora}`,
     plantilla("La barbería canceló tu reserva", `${tablaReserva(r)}<p>Disculpa las molestias. Puedes reservar otra hora cuando quieras.</p>`, negocio));
@@ -399,6 +426,7 @@ const ESTATICOS = {
   "/icono-app.png": ["icono-app.png", "image/png", "public, max-age=86400"],
   "/robots.txt": ["robots.txt", "text/plain", "public, max-age=86400"],
   "/manifest.json": ["manifest.json", "application/manifest+json", "public, max-age=86400"],
+  "/manifest-cliente.json": ["manifest-cliente.json", "application/manifest+json", "public, max-age=86400"],
   "/sw.js": ["sw.js", "text/javascript; charset=utf-8", "no-cache"],
 };
 
@@ -506,6 +534,39 @@ async function manejar(req, res) {
     const can = fila({ ...r, estado: "cancelada" });
     correosReserva(can, "cancelada");
     return enviar(res, 200, { ok: true, reserva: can });
+  }
+
+  // ----- Avisos en el celular del cliente -----
+  if (m === "GET" && ruta === "/api/avisos/clave") return enviar(res, 200, { clave: clavesPush ? clavesPush.publicKey : null });
+  if (m === "POST" && ruta === "/api/avisos") {
+    if (limitar(ip, "avc", 40, 15 * 60e3)) return error(res, 429, "Demasiados intentos. Espera unos minutos.");
+    const b = await leerJson(req);
+    if (!b.sub || typeof b.sub.endpoint !== "string" || !/^https:\/\//.test(b.sub.endpoint)) return error(res, 400, "Suscripción inválida");
+    // Solo se vincula a quien demuestra ser: su sesión, o el código de reserva junto a su celular
+    const cli = await clienteDe(req);
+    let propia = null;
+    if (b.codigo) {
+      const r = (await q(`SELECT * FROM reservas WHERE id = $1`, [texto(b.codigo, 12).toUpperCase()]))[0];
+      if (r && fin8(r.telefono) === fin8(b.telefono)) propia = fila(r);
+    }
+    if (!cli && !propia) return error(res, 400, "Primero reserva o inicia sesión.");
+    const email = String(cli?.email || propia?.email || "").toLowerCase(), tel = propia ? fin8(propia.telefono) : "";
+    await q(`INSERT INTO avisos_cliente (endpoint, datos, email, telefono, creado) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (endpoint) DO UPDATE SET
+      datos = EXCLUDED.datos, email = CASE WHEN EXCLUDED.email <> '' THEN EXCLUDED.email ELSE avisos_cliente.email END,
+      telefono = CASE WHEN EXCLUDED.telefono <> '' THEN EXCLUDED.telefono ELSE avisos_cliente.telefono END`,
+      [b.sub.endpoint, JSON.stringify(b.sub), email, tel, Date.now()]);
+    // Al activar, confirma de inmediato la hora que acaba de tomar
+    if (b.confirmar) {
+      const s = { endpoint: b.sub.endpoint, datos: JSON.stringify(b.sub) };
+      if (propia && propia.estado === "pendiente" && esFutura(propia)) enviarAviso(s, "Hora agendada ✅", textoHora(propia));
+      else enviarAviso(s, "Avisos activados ✅", "Te avisaremos de tus horas en True Barber.");
+    }
+    return enviar(res, 200, { ok: true });
+  }
+  if (m === "POST" && ruta === "/api/avisos/borrar") {
+    const b = await leerJson(req);
+    await q(`DELETE FROM avisos_cliente WHERE endpoint = $1`, [String(b.endpoint || "")]);
+    return enviar(res, 200, { ok: true });
   }
 
   if (m === "POST" && ruta === "/api/mis-reservas") {
@@ -628,6 +689,7 @@ async function manejar(req, res) {
       await q(`INSERT INTO reservas (id, fecha, hora, duracion, servicio, precio, nombre, telefono, email, estado, nota, origen, creado) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
         [r.id, r.fecha, r.hora, r.duracion, r.servicio, r.precio, r.nombre, r.telefono, r.email, r.estado, r.nota, r.origen, r.creado]);
       if (b.sobrecupo || (r.email && b.avisar)) correosReserva(r, "nueva"); // el sobrecupo avisa siempre al panel y al cliente
+      else if (esFutura(r)) avisarCliente(r, "Hora agendada ✅", textoHora(r));
       return enviar(res, 201, { reserva: r });
     }
 
@@ -799,8 +861,9 @@ async function recordarHoy(hoy, negocio) {
   const filas = await q(`SELECT * FROM reservas WHERE fecha = $1 AND estado = 'pendiente'`, [hoy.fecha]);
   for (const r of filas) {
     // Quien reservó hoy mismo ya recibió la confirmación
-    if (!esEmail(r.email) || toMin(r.hora) <= hoy.min || fechaCL(Number(r.creado)) >= hoy.fecha) continue;
-    if (!(await marcar(`hoy:${r.id}:${r.fecha}`))) continue;
+    if (toMin(r.hora) <= hoy.min || fechaCL(Number(r.creado)) >= hoy.fecha) continue;
+    if ((await equiposDe(r)).length && (await marcar(`pushhoy:${r.id}:${r.fecha}`))) await avisarCliente(r, "¡Hoy te toca corte! ✂️", `Tu hora es hoy a las ${r.hora} · ${r.servicio}`);
+    if (!esEmail(r.email) || !(await marcar(`hoy:${r.id}:${r.fecha}`))) continue;
     await enviarCorreo(r.email, `Hoy tienes hora a las ${r.hora} ✂️`,
       plantilla("¡Hoy te toca corte!", `<p>Hola ${escH(r.nombre)}, te recordamos tu hora de hoy.</p>${tablaReserva(r)}<p>Si no puedes venir, cancélala para liberar el espacio.</p>`,
         negocio, "Ver o cancelar mi hora", "Recordatorio automático de tu reserva."));
@@ -826,6 +889,19 @@ async function invitarAVolver(hoy, negocio) {
   }
 }
 
+async function invitarAVolverPush(hoy) {
+  if (hoy.min < 11 * 60 || hoy.min >= 20 * 60) return;
+  const equipos = await q(`SELECT endpoint, datos, email, telefono FROM avisos_cliente`);
+  if (!equipos.length) return;
+  const filas = await q(`SELECT email, telefono, fecha FROM reservas WHERE estado <> 'cancelada' ORDER BY fecha`);
+  const desde = sumarDias(hoy.fecha, -30), hasta = sumarDias(hoy.fecha, -SEMANAS_SIN_VENIR);
+  for (const s of equipos) {
+    const suya = filas.filter((r) => (s.email && String(r.email).toLowerCase() === s.email) || (s.telefono && fin8(r.telefono) === s.telefono)).pop();
+    if (!suya || suya.fecha < desde || suya.fecha > hasta) continue;
+    if (await marcar(`pushvuelve:${s.endpoint}:${suya.fecha}`)) await enviarAviso(s, "¿Ya toca corte? 💈", "Ya van un par de semanas. Agenda tu próxima hora.");
+  }
+}
+
 let enviandoRecordatorios = false;
 async function revisarRecordatorios() {
   if (enviandoRecordatorios) return;
@@ -834,6 +910,7 @@ async function revisarRecordatorios() {
     const hoy = ahoraCL(), { negocio } = await getConfig();
     await recordarHoy(hoy, negocio);
     await invitarAVolver(hoy, negocio);
+    await invitarAVolverPush(hoy);
   } catch (e) { console.error("Error en recordatorios", e); }
   enviandoRecordatorios = false;
 }
