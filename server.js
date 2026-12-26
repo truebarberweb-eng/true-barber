@@ -335,7 +335,8 @@ async function prepararPush() {
     clavesPush = webpush.generateVAPIDKeys();
     await q(`INSERT INTO ajustes (clave, valor) VALUES ($1, $2) ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor`, ["vapid", JSON.stringify(clavesPush)]);
   }
-  webpush.setVapidDetails("mailto:" + (process.env.SMTP_USER || "avisos@truebarber.cl"), clavesPush.publicKey, clavesPush.privateKey);
+  // Apple rechaza el aviso si este correo viene con espacios
+  webpush.setVapidDetails("mailto:" + ((process.env.SMTP_USER || "").replace(/\s/g, "") || "avisos@truebarber.cl"), clavesPush.publicKey, clavesPush.privateKey);
 }
 // Devuelve cuántos avisos salieron y deja en el registro el motivo de los que fallan
 async function avisarAnfitrion(titulo, cuerpo) {

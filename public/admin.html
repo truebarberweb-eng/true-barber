@@ -737,6 +737,8 @@ async function estadoAvisos(){
  if(!pushOk){$("avTxt").textContent=esIOS&&!standalone?"Para recibir avisos en iPhone, primero agrega el panel a tu pantalla de inicio.":"Este navegador no permite notificaciones.";$("avIos").hidden=!(esIOS&&!standalone);$("avOn").disabled=true;$("avBanner").hidden=true;return}
  try{swReg=swReg||await navigator.serviceWorker.register("/sw.js")}catch(e){}
  const sub=swReg&&await swReg.pushManager.getSubscription();
+ // Vuelve a registrar este equipo en el servidor cada vez, por si allá se perdió
+ if(sub&&token)api("/api/admin/avisos",{method:"POST",body:JSON.stringify({sub:sub.toJSON()})}).catch(()=>{});
  $("avOn").hidden=!!sub;$("avOff").hidden=!sub;$("avTest").disabled=!sub;
  $("avTxt").textContent=sub?"✓ Activados en este celular. Te avisaremos cada reserva y cancelación.":"Recibe una notificación cada vez que alguien reserve o cancele, aunque tengas el panel cerrado.";
  let ocultar=false;try{ocultar=localStorage.getItem("tb_av_no")==="1"}catch(e){}
@@ -764,7 +766,7 @@ async function iniciar(){
  estadoAvisos();try{cfg=await api("/api/admin/ajustes");$("bF").value=hoy;await cargar()}catch(e){if(token)toast(e.message)}
 }
 setInterval(()=>{if(token&&!$("vApp").hidden&&!$("tAgenda").hidden&&!$("dlg").open&&!document.hidden&&!busq)cargar().catch(()=>{})},30000);
-document.addEventListener("visibilitychange",()=>{if(!document.hidden&&token&&!$("vApp").hidden)cargar().catch(()=>{})});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&token&&!$("vApp").hidden){estadoAvisos().catch(()=>{});cargar().catch(()=>{})}});
 if(token){$("vLogin").hidden=true;iniciar()}else salir();
 }
 </script>
