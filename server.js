@@ -893,12 +893,13 @@ async function invitarAVolverPush(hoy) {
   if (hoy.min < 11 * 60 || hoy.min >= 20 * 60) return;
   const equipos = await q(`SELECT endpoint, datos, email, telefono FROM avisos_cliente`);
   if (!equipos.length) return;
-  const filas = await q(`SELECT email, telefono, fecha FROM reservas WHERE estado <> 'cancelada' ORDER BY fecha`);
+  const filas = await q(`SELECT email, nombre, telefono, fecha FROM reservas WHERE estado <> 'cancelada' ORDER BY fecha`);
   const desde = sumarDias(hoy.fecha, -30), hasta = sumarDias(hoy.fecha, -SEMANAS_SIN_VENIR);
   for (const s of equipos) {
     const suya = filas.filter((r) => (s.email && String(r.email).toLowerCase() === s.email) || (s.telefono && fin8(r.telefono) === s.telefono)).pop();
     if (!suya || suya.fecha < desde || suya.fecha > hasta) continue;
-    if (await marcar(`pushvuelve:${s.endpoint}:${suya.fecha}`)) await enviarAviso(s, "¿Ya toca corte? 💈", "Ya van un par de semanas. Agenda tu próxima hora.");
+    if (await marcar(`pushvuelve:${s.endpoint}:${suya.fecha}`)) // Mismo mensaje que el correo de invitación
+      await enviarAviso(s, "Tu mejor versión está a un corte de distancia 💈", `Hola ${suya.nombre}, ya van un par de semanas desde tu última visita. Ese corte está pidiendo un repaso: elige tu hora cuando quieras.`);
   }
 }
 
